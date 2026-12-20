@@ -15,7 +15,33 @@ interface RoomState {
     platform: Platform;
     state: VideoState;
     currentTime: number;
+    anchorMs: number;
+    version: number;
     users: UserInfo[];
+}
+
+function computeAnchorMs(updatedAt?: number, serverTime?: number): number {
+    const now = Date.now();
+    if (typeof updatedAt === 'number' && typeof serverTime === 'number') {
+        return now - Math.max(0, serverTime - updatedAt);
+    }
+    return now;
+}
+
+function buildSyncMessage(room: RoomState): BackgroundToContentMessage {
+    const now = Date.now();
+    const liveTime =
+        room.state === 'playing'
+            ? room.currentTime + Math.max(0, now - room.anchorMs) / 1000
+            : room.currentTime;
+    return {
+        action: 'syncUpdate',
+        state: room.state,
+        currentTime: liveTime,
+        updatedAt: now,
+        serverTime: now,
+        version: room.version,
+    };
 }
 
 // Use browserAction for MV2 (Firefox) or action for MV3 (Chrome)
@@ -121,6 +147,8 @@ function handleServerMessage(message: ServerMessage) {
                 platform: message.platform,
                 state: message.state,
                 currentTime: message.currentTime,
+                anchorMs: computeAnchorMs(message.updatedAt, message.serverTime),
+                version: message.version ?? 0,
                 users: message.users,
             };
             connectionStatus = 'connected';
@@ -147,19 +175,33 @@ function handleServerMessage(message: ServerMessage) {
                 action: 'syncUpdate',
                 state: message.state,
                 currentTime: message.currentTime,
+                updatedAt: message.updatedAt,
+                serverTime: message.serverTime,
+                version: message.version,
             });
             break;
 
         case 'sync_update':
             if (roomState) {
+                if (typeof message.version === 'number' && message.version < roomState.version) {
+                    log('Ignoring stale sync_update version:', message.version, 'current:', roomState.version);
+                    break;
+                }
                 roomState.state = message.state;
                 roomState.currentTime = message.currentTime;
+                roomState.anchorMs = computeAnchorMs(message.updatedAt, message.serverTime);
+                if (typeof message.version === 'number') {
+                    roomState.version = message.version;
+                }
 
                 // Forward to content scripts
                 broadcastToContentScripts({
                     action: 'syncUpdate',
                     state: message.state,
                     currentTime: message.currentTime,
+                    updatedAt: message.updatedAt,
+                    serverTime: message.serverTime,
+                    version: message.version,
                 });
             }
             break;
@@ -278,13 +320,14 @@ function disconnect() {
         ws = null;
     }
 
+    broadcastToContentScripts({action: 'disconnect'});
+
     roomState = null;
     connectionStatus = 'disconnected';
     pendingMessage = null;
     syncedTabs.clear();
 
     sendToPopup({action: 'statusUpdate', status: 'disconnected'});
-    broadcastToContentScripts({action: 'disconnect'});
 }
 
 async function handlePopupMessage(message: PopupToBackgroundMessage) {
@@ -387,11 +430,7 @@ async function handlePopupMessage(message: PopupToBackgroundMessage) {
                         roomId: roomState.roomId,
                         platform: roomState.platform,
                     });
-                    sendToContentScript(message.tabId, {
-                        action: 'syncUpdate',
-                        state: roomState.state,
-                        currentTime: roomState.currentTime,
-                    });
+                    sendToContentScript(message.tabId, buildSyncMessage(roomState));
                 }
             } else {
                 syncedTabs.delete(message.tabId);
@@ -429,6 +468,7 @@ function handleContentScriptMessage(
             if (roomState && tabId && syncedTabs.has(tabId)) {
                 roomState.state = message.state;
                 roomState.currentTime = message.currentTime;
+                roomState.anchorMs = Date.now();
 
                 sendMessage({
                     type: 'video_update',
@@ -452,11 +492,7 @@ function handleContentScriptMessage(
                         roomId: roomState.roomId,
                         platform: roomState.platform,
                     });
-                    sendToContentScript(tabId, {
-                        action: 'syncUpdate',
-                        state: roomState.state,
-                        currentTime: roomState.currentTime,
-                    });
+                    sendToContentScript(tabId, buildSyncMessage(roomState));
                 }
             }
             break;

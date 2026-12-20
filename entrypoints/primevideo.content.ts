@@ -4,8 +4,51 @@ import {
     setupVideoListeners,
     setupMessageListener,
     sendReady,
-    type SeekFn,
+    type PlayerControls,
 } from '@/lib/content-shared';
+
+// Inject the script into the page's main world (to bypass CSP and access Prime Video's DraperPlayer API)
+function injectPrimeVideoControls() {
+    const script = document.createElement('script');
+    script.src = (browser.runtime.getURL as (path: string) => string)('primevideo-inject.js');
+    script.onload = () => script.remove();
+    script.onerror = (e) => log('Failed to load Prime Video inject script:', e);
+    (document.head || document.documentElement).appendChild(script);
+}
+
+function primeVideoPlay(video: HTMLVideoElement) {
+    const elem = document.getElementById('liftedSync-pv-play');
+    if (elem && document.querySelector('#dv-web-player')) {
+        elem.click();
+    } else {
+        video.play().catch((err) => log('Failed to play:', err));
+    }
+}
+
+function primeVideoPause(video: HTMLVideoElement) {
+    const elem = document.getElementById('liftedSync-pv-pause');
+    if (elem && document.querySelector('#dv-web-player')) {
+        elem.click();
+    } else {
+        video.pause();
+    }
+}
+
+function primeVideoSeek(video: HTMLVideoElement, timeSeconds: number) {
+    const elem = document.getElementById('liftedSync-pv-seek');
+    if (elem && document.querySelector('#dv-web-player')) {
+        elem.setAttribute('data-time', String(timeSeconds * 1000));
+        elem.click();
+    } else {
+        video.currentTime = timeSeconds;
+    }
+}
+
+const primeVideoControls: PlayerControls = {
+    play: (video) => primeVideoPlay(video),
+    pause: (video) => primeVideoPause(video),
+    seek: (video, time) => primeVideoSeek(video, time),
+};
 
 export default defineContentScript({
     matches: [
@@ -22,9 +65,28 @@ export default defineContentScript({
         let player: HTMLVideoElement | null = null;
         let cleanupListeners: (() => void) | null = null;
         let cleanupMessage: (() => void) | null = null;
+        let controlsInjected = false;
+
+        const handleAutoplayBlocked = () => {
+            state.autoplayBlocked = true;
+        };
+        window.addEventListener('liftedSync-pv-autoplay-blocked', handleAutoplayBlocked);
+
+        function ensureControlsInjected() {
+            if (!controlsInjected && document.body && document.querySelector('#dv-web-player')) {
+                injectPrimeVideoControls();
+                controlsInjected = true;
+            }
+        }
 
         function findActiveVideo(): HTMLVideoElement | null {
-            const allVideos = Array.from(document.querySelectorAll('video'));
+            const playerVideos = Array.from(
+                document.querySelectorAll<HTMLVideoElement>('#dv-web-player video'),
+            );
+            const allVideos =
+                playerVideos.length > 0
+                    ? playerVideos
+                    : Array.from(document.querySelectorAll<HTMLVideoElement>('video'));
 
             const candidates = allVideos.filter((v) => {
                 if (!v.src) return false;
@@ -50,6 +112,8 @@ export default defineContentScript({
         }
 
         function initPlayer() {
+            ensureControlsInjected();
+
             const newPlayer = findActiveVideo();
 
             if (!newPlayer || !newPlayer.src) {
@@ -68,32 +132,14 @@ export default defineContentScript({
             log('Prime Video active player found');
 
             cleanupListeners = setupVideoListeners(player, state);
-            state.lastProgress = player.currentTime;
             sendReady();
         }
-
-        const primeVideoSeek: SeekFn = (video, time) => {
-            if (video.paused) {
-                state.ignoreNext.play = true;
-                state.ignoreNext.pause = true;
-                video.play()
-                    .then(() => {
-                        video.currentTime = time;
-                        video.pause();
-                    })
-                    .catch(() => {
-                        video.currentTime = time;
-                    });
-            } else {
-                video.currentTime = time;
-            }
-        };
 
         // Initial setup
         initPlayer();
 
-        // Set up message listener with Prime Video-specific seek
-        cleanupMessage = setupMessageListener(player, state, () => player, primeVideoSeek);
+        // Set up message listener with Prime Video's native DraperPlayer controls
+        cleanupMessage = setupMessageListener(state, () => player, primeVideoControls);
 
         // Prime Video is a SPA, watch for navigation changes
         const observer = new MutationObserver(() => {
@@ -116,6 +162,8 @@ export default defineContentScript({
                 cleanupListeners?.();
                 cleanupListeners = null;
                 initPlayer();
+            } else if (!controlsInjected) {
+                ensureControlsInjected();
             }
         }, 1000);
 
@@ -133,6 +181,7 @@ export default defineContentScript({
         window.addEventListener('beforeunload', () => {
             clearInterval(checkInterval);
             observer.disconnect();
+            window.removeEventListener('liftedSync-pv-autoplay-blocked', handleAutoplayBlocked);
             if (cleanupListeners) cleanupListeners();
             if (cleanupMessage) cleanupMessage();
         });

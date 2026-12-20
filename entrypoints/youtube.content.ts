@@ -36,7 +36,6 @@ export default defineContentScript({
 
         // Set up listeners
         cleanupListeners = setupVideoListeners(player, state);
-        state.lastProgress = player.currentTime;
 
         // Notify background that we're ready
         sendReady();
@@ -47,7 +46,7 @@ export default defineContentScript({
     initPlayer();
 
     // Set up message listener
-    cleanupMessage = setupMessageListener(player, state, () => player);
+    cleanupMessage = setupMessageListener(state, () => player);
 
     // YouTube is a SPA, so we need to watch for navigation changes
     const observer = new MutationObserver(() => {

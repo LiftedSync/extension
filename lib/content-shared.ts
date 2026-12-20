@@ -2,34 +2,85 @@ import {config} from '@/lib/config';
 import type {VideoState} from '@/lib/types';
 import type {BackgroundToContentMessage, ContentToBackgroundMessage} from '@/lib/messages';
 
+const RECONCILE_INTERVAL_MS = 1500;
+const PAUSED_DRIFT_TOLERANCE = 0.5;
+const SNAPBACK_WINDOW_MS = 1500;
+const SEEK_COOLDOWN_MS = 1000;
+
 export function log(...args: unknown[]) {
     console.log('[LiftedSync Content]', ...args);
+}
+
+export interface RoomClock {
+    state: VideoState;
+    position: number;
+    anchorMs: number;
+    version: number;
+}
+
+export interface RemoteSeekRecord {
+    from: number;
+    target: number;
+    state: VideoState;
+    appliedAt: number;
+}
+
+export interface PlayerControls {
+    play?: (player: HTMLVideoElement) => void;
+    pause?: (player: HTMLVideoElement) => void;
+    seek?: (player: HTMLVideoElement, time: number) => void;
 }
 
 export interface ContentScriptState {
     isConnected: boolean;
     roomId: string | null;
-    ignoreNext: {
-        play: boolean;
-        pause: boolean;
-        timeupdate: boolean;
-        seeked: boolean;
-    };
-    lastProgress: number;
+    roomClock: RoomClock | null;
+    lastRemoteSeek: RemoteSeekRecord | null;
+    autoplayBlocked: boolean;
+    reconcileTimer: ReturnType<typeof setInterval> | null;
 }
 
 export function createContentScriptState(): ContentScriptState {
     return {
         isConnected: false,
         roomId: null,
-        ignoreNext: {
-            play: false,
-            pause: false,
-            timeupdate: false,
-            seeked: false,
-        },
-        lastProgress: 0,
+        roomClock: null,
+        lastRemoteSeek: null,
+        autoplayBlocked: false,
+        reconcileTimer: null,
     };
+}
+
+export function getExpectedTime(
+    clock: RoomClock,
+    player?: HTMLVideoElement | null,
+    now = Date.now(),
+): number {
+    let expected =
+        clock.state === 'playing'
+            ? clock.position + Math.max(0, now - clock.anchorMs) / 1000
+            : clock.position;
+    if (player && Number.isFinite(player.duration) && player.duration > 0) {
+        expected = Math.min(expected, player.duration);
+    }
+    return Math.max(0, expected);
+}
+
+function getDriftTolerance(state: VideoState): number {
+    return state === 'paused' ? PAUSED_DRIFT_TOLERANCE : config.DRIFT_TOLERANCE;
+}
+
+function resetSyncState(state: ContentScriptState) {
+    state.roomClock = null;
+    state.lastRemoteSeek = null;
+    state.autoplayBlocked = false;
+}
+
+function stopReconcileLoop(state: ContentScriptState) {
+    if (state.reconcileTimer) {
+        clearInterval(state.reconcileTimer);
+        state.reconcileTimer = null;
+    }
 }
 
 export function sendVideoUpdate(state: VideoState, currentTime: number) {
@@ -50,126 +101,279 @@ export function sendReady() {
     });
 }
 
-export type SeekFn = (player: HTMLVideoElement, time: number) => void;
+function applyPlay(player: HTMLVideoElement, state: ContentScriptState, controls?: PlayerControls) {
+    if (controls?.play) {
+        controls.play(player);
+        return;
+    }
+    if (!player.paused) return;
+    player.play().catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === 'NotAllowedError') {
+            state.autoplayBlocked = true;
+        }
+        log('Failed to play:', err);
+    });
+}
+
+function applyPause(player: HTMLVideoElement, controls?: PlayerControls) {
+    if (controls?.pause) {
+        controls.pause(player);
+        return;
+    }
+    player.pause();
+}
+
+function applySeek(
+    player: HTMLVideoElement,
+    state: ContentScriptState,
+    targetTime: number,
+    targetState: VideoState,
+    controls?: PlayerControls,
+) {
+    state.lastRemoteSeek = {
+        from: player.currentTime,
+        target: targetTime,
+        state: targetState,
+        appliedAt: Date.now(),
+    };
+    if (controls?.seek) {
+        controls.seek(player, targetTime);
+    } else {
+        player.currentTime = targetTime;
+    }
+}
 
 export function handleRemoteUpdate(
     player: HTMLVideoElement,
     state: ContentScriptState,
     remoteState: VideoState,
     remoteTime: number,
-    onSeek?: SeekFn,
+    controls?: PlayerControls,
+    metadata?: {updatedAt?: number; serverTime?: number; version?: number},
 ) {
     if (!player) return;
 
+    const now = Date.now();
+    const version = metadata?.version;
+    if (typeof version === 'number' && state.roomClock && version < state.roomClock.version) {
+        log('Ignoring stale remote update version:', version, 'current:', state.roomClock.version);
+        return;
+    }
+
+    const serverAgeMs =
+        typeof metadata?.updatedAt === 'number' && typeof metadata?.serverTime === 'number'
+            ? Math.max(0, metadata.serverTime - metadata.updatedAt)
+            : 0;
+
+    state.roomClock = {
+        state: remoteState,
+        position: remoteTime,
+        anchorMs: now - serverAgeMs,
+        version: typeof version === 'number' ? version : (state.roomClock?.version ?? 0),
+    };
+    state.autoplayBlocked = false;
+
     const currentState: VideoState = player.paused ? 'paused' : 'playing';
     const currentTime = player.currentTime;
+    const targetTime = getExpectedTime(state.roomClock, player, now);
+    const tolerance = getDriftTolerance(remoteState);
 
-    log('Remote update:', {remoteState, remoteTime, currentState, currentTime});
+    log('Remote update:', {
+        remoteState,
+        remoteTime,
+        targetTime,
+        currentState,
+        currentTime,
+        version: state.roomClock.version,
+    });
 
-    // Handle play/pause state change
-    if (currentState !== remoteState) {
-        if (remoteState === 'paused') {
-            state.ignoreNext.pause = true;
-            player.pause();
-        } else {
-            state.ignoreNext.play = true;
-            player.play().catch((err) => {
-                log('Failed to play:', err);
-                state.ignoreNext.play = false;
-            });
-        }
+    // Pause before seeking when transitioning playing -> paused
+    if (currentState !== remoteState && remoteState === 'paused') {
+        applyPause(player, controls);
     }
 
-    // Handle time sync if drift is too large
-    if (Math.abs(remoteTime - currentTime) > config.DRIFT_TOLERANCE) {
-        state.ignoreNext.timeupdate = true;
-        state.ignoreNext.seeked = true;
-        state.lastProgress = remoteTime;
-        if (onSeek) {
-            onSeek(player, remoteTime);
-        } else {
-            player.currentTime = remoteTime;
-        }
-        log('Synced time to:', remoteTime);
+    // Apply seek if drift exceeds tolerance and we didn't just seek to the same target
+    const alreadySeekingSameTarget =
+        state.lastRemoteSeek !== null &&
+        now - state.lastRemoteSeek.appliedAt < SEEK_COOLDOWN_MS &&
+        Math.abs(state.lastRemoteSeek.target - targetTime) <= tolerance;
+
+    if (alreadySeekingSameTarget && state.lastRemoteSeek) {
+        state.lastRemoteSeek.state = remoteState;
+    } else if (Math.abs(targetTime - currentTime) > tolerance) {
+        applySeek(player, state, targetTime, remoteState, controls);
+        log('Synced time to:', targetTime);
     }
+
+    // Play after seeking when transitioning paused -> playing
+    if (currentState !== remoteState && remoteState === 'playing') {
+        applyPlay(player, state, controls);
+    }
+}
+
+function reconcilePlayer(
+    player: HTMLVideoElement,
+    state: ContentScriptState,
+    controls?: PlayerControls,
+) {
+    if (!state.isConnected || !state.roomClock) return;
+    if (player.seeking || player.ended) return;
+
+    const now = Date.now();
+    if (state.lastRemoteSeek && now - state.lastRemoteSeek.appliedAt < SEEK_COOLDOWN_MS) {
+        return;
+    }
+
+    const clock = state.roomClock;
+    if (clock.state === 'playing' && state.autoplayBlocked) {
+        return;
+    }
+
+    const expectedTime = getExpectedTime(clock, player, now);
+    const currentState: VideoState = player.paused ? 'paused' : 'playing';
+    const tolerance = getDriftTolerance(clock.state);
+
+    // Pause before seeking when transitioning playing -> paused
+    if (currentState !== clock.state && clock.state === 'paused') {
+        log('Reconciling state -> paused');
+        applyPause(player, controls);
+    }
+
+    if (Math.abs(player.currentTime - expectedTime) > tolerance) {
+        log(
+            `Reconciling drift: at ${player.currentTime.toFixed(2)}, expected ${expectedTime.toFixed(2)}`,
+        );
+        applySeek(player, state, expectedTime, clock.state, controls);
+    }
+
+    // Play after seeking when transitioning paused -> playing
+    if (currentState !== clock.state && clock.state === 'playing' && !state.autoplayBlocked) {
+        log('Reconciling state -> playing');
+        applyPlay(player, state, controls);
+    }
+}
+
+function commitLocalAction(
+    state: ContentScriptState,
+    videoState: VideoState,
+    currentTime: number,
+) {
+    state.roomClock = {
+        state: videoState,
+        position: currentTime,
+        anchorMs: Date.now(),
+        version: state.roomClock?.version ?? 0,
+    };
+    state.lastRemoteSeek = null;
+    state.autoplayBlocked = false;
+    sendVideoUpdate(videoState, currentTime);
 }
 
 export function setupVideoListeners(
     player: HTMLVideoElement,
-    state: ContentScriptState
+    state: ContentScriptState,
 ) {
     const handlePlay = () => {
-        if (state.ignoreNext.play) {
-            state.ignoreNext.play = false;
-            return;
-        }
         if (!state.isConnected) return;
+        const now = Date.now();
+
+        const currentTime = player.currentTime;
+        if (state.roomClock?.state === 'playing') {
+            const expectedTime = getExpectedTime(state.roomClock, player, now);
+            const matchesExpected = Math.abs(currentTime - expectedTime) <= config.DRIFT_TOLERANCE;
+            const matchesRemoteSeek =
+                state.lastRemoteSeek !== null &&
+                Math.abs(currentTime - state.lastRemoteSeek.target) <= config.DRIFT_TOLERANCE;
+            const matchesSnapback =
+                state.lastRemoteSeek !== null &&
+                now - state.lastRemoteSeek.appliedAt < SNAPBACK_WINDOW_MS &&
+                Math.abs(currentTime - state.lastRemoteSeek.from) <= config.DRIFT_TOLERANCE;
+            if (matchesExpected || matchesRemoteSeek || matchesSnapback) {
+                return;
+            }
+        }
 
         log('Local play event');
-        sendVideoUpdate('playing', player.currentTime);
+        commitLocalAction(state, 'playing', currentTime);
     };
 
     const handlePause = () => {
-        if (state.ignoreNext.pause) {
-            state.ignoreNext.pause = false;
-            return;
-        }
         if (!state.isConnected) return;
+        if (state.roomClock?.state === 'paused') return;
+
+        // Ignore internal pauses triggered by players (e.g. Bitmovin) while seeking/buffering
+        if (player.seeking) return;
+        if (state.lastRemoteSeek?.state === 'playing' && player.readyState < 3) return;
 
         log('Local pause event');
-        sendVideoUpdate('paused', player.currentTime);
-    };
-
-    const handleTimeUpdate = () => {
-        if (state.ignoreNext.timeupdate) {
-            state.ignoreNext.timeupdate = false;
-            state.lastProgress = player.currentTime;
-            return;
-        }
-        if (!state.isConnected) return;
-
-        // Check for significant time jump (seeking)
-        const timeDiff = Math.abs(player.currentTime - state.lastProgress);
-        if (timeDiff > config.DRIFT_TOLERANCE) {
-            log('Local seek detected:', timeDiff);
-            const currentState: VideoState = player.paused ? 'paused' : 'playing';
-            sendVideoUpdate(currentState, player.currentTime);
-        }
-
-        state.lastProgress = player.currentTime;
+        commitLocalAction(state, 'paused', player.currentTime);
     };
 
     const handleSeeked = () => {
-        if (state.ignoreNext.seeked) {
-            state.ignoreNext.seeked = false;
-            return;
-        }
         if (!state.isConnected) return;
 
-        log('Local seeked event');
+        const now = Date.now();
+        const currentTime = player.currentTime;
         const currentState: VideoState = player.paused ? 'paused' : 'playing';
-        sendVideoUpdate(currentState, player.currentTime);
+        const tolerance = getDriftTolerance(currentState);
+
+        if (state.lastRemoteSeek) {
+            const remoteSeek = state.lastRemoteSeek;
+            // Remote seek finished (works even after multi-second DRM/Bitmovin buffering)
+            if (Math.abs(currentTime - remoteSeek.target) <= config.DRIFT_TOLERANCE) {
+                state.lastRemoteSeek = null;
+                return;
+            }
+            // Player snapped back to its pre-seek position (e.g. YouTube MSE revert) — let reconcile heal it
+            if (
+                now - remoteSeek.appliedAt < SNAPBACK_WINDOW_MS &&
+                Math.abs(currentTime - remoteSeek.from) <= config.DRIFT_TOLERANCE
+            ) {
+                log('Detected seek snap-back to', currentTime, '— waiting for reconcile');
+                return;
+            }
+        }
+
+        if (state.roomClock) {
+            const expectedTime = getExpectedTime(state.roomClock, player, now);
+            if (
+                state.roomClock.state === currentState &&
+                Math.abs(currentTime - expectedTime) <= tolerance
+            ) {
+                return;
+            }
+        }
+
+        log('Local seeked event');
+        commitLocalAction(state, currentState, currentTime);
     };
 
     player.addEventListener('play', handlePlay);
     player.addEventListener('pause', handlePause);
-    player.addEventListener('timeupdate', handleTimeUpdate);
     player.addEventListener('seeked', handleSeeked);
 
     return () => {
         player.removeEventListener('play', handlePlay);
         player.removeEventListener('pause', handlePause);
-        player.removeEventListener('timeupdate', handleTimeUpdate);
         player.removeEventListener('seeked', handleSeeked);
     };
 }
 
 export function setupMessageListener(
-    player: HTMLVideoElement | null,
     state: ContentScriptState,
     getPlayer: () => HTMLVideoElement | null,
-    onSeek?: SeekFn,
+    controls?: PlayerControls,
 ) {
+    const startReconcileLoop = () => {
+        stopReconcileLoop(state);
+        state.reconcileTimer = setInterval(() => {
+            const currentPlayer = getPlayer();
+            if (currentPlayer && state.isConnected) {
+                reconcilePlayer(currentPlayer, state, controls);
+            }
+        }, RECONCILE_INTERVAL_MS);
+    };
+
     const handleMessage = (
         message: BackgroundToContentMessage | { action: 'getCurrentTime' },
         _sender: unknown,
@@ -187,23 +391,32 @@ export function setupMessageListener(
 
         switch (message.action) {
             case 'connect':
+                resetSyncState(state);
                 state.isConnected = true;
                 state.roomId = message.roomId;
+                startReconcileLoop();
                 log('Connected to room:', message.roomId);
                 break;
 
             case 'disconnect':
+                stopReconcileLoop(state);
+                resetSyncState(state);
                 state.isConnected = false;
                 state.roomId = null;
                 log('Disconnected from room');
                 break;
 
-            case 'syncUpdate':
+            case 'syncUpdate': {
                 const currentPlayer = getPlayer();
                 if (currentPlayer && state.isConnected) {
-                    handleRemoteUpdate(currentPlayer, state, message.state, message.currentTime, onSeek);
+                    handleRemoteUpdate(currentPlayer, state, message.state, message.currentTime, controls, {
+                        updatedAt: message.updatedAt,
+                        serverTime: message.serverTime,
+                        version: message.version,
+                    });
                 }
                 break;
+            }
 
             case 'navigate':
                 log('Navigating to:', message.url);
@@ -215,6 +428,7 @@ export function setupMessageListener(
     browser.runtime.onMessage.addListener(handleMessage);
 
     return () => {
+        stopReconcileLoop(state);
         browser.runtime.onMessage.removeListener(handleMessage);
     };
 }

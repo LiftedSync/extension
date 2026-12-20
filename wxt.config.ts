@@ -29,6 +29,18 @@ export default defineConfig({
         resources: ['netflix-inject.js'],
         matches: ['*://www.netflix.com/*'],
       },
+      {
+        resources: ['crunchyroll-inject.js'],
+        matches: ['*://www.crunchyroll.com/*', '*://static.crunchyroll.com/*'],
+      },
+      {
+        resources: ['primevideo-inject.js'],
+        matches: [
+          '*://www.primevideo.com/*',
+          '*://www.amazon.com/*',
+          '*://www.amazon.de/*',
+        ],
+      },
     ],
   },
 });

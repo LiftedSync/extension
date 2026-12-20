@@ -51,6 +51,9 @@ export interface RoomJoinedMessage {
   state: VideoState;
   currentTime: number;
   users: UserInfo[];
+  updatedAt?: number;
+  serverTime?: number;
+  version?: number;
 }
 
 export interface RoomCreatedMessage {
@@ -63,6 +66,9 @@ export interface SyncUpdateMessage {
   state: VideoState;
   currentTime: number;
   fromUserId: string;
+  updatedAt?: number;
+  serverTime?: number;
+  version?: number;
 }
 
 export interface UserJoinedMessage {
@@ -119,7 +125,14 @@ export type BackgroundToPopupMessage =
   | { action: 'tabSyncStatus'; isSynced: boolean; isMatchingPlatform: boolean };
 
 export type BackgroundToContentMessage =
-  | { action: 'syncUpdate'; state: VideoState; currentTime: number }
+  | {
+      action: 'syncUpdate';
+      state: VideoState;
+      currentTime: number;
+      updatedAt?: number;
+      serverTime?: number;
+      version?: number;
+    }
   | { action: 'connect'; roomId: string; platform: Platform }
   | { action: 'disconnect' }
   | { action: 'navigate'; url: string };

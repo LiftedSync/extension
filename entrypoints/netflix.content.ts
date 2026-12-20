@@ -1,12 +1,10 @@
-import { config } from '@/lib/config';
-import type { VideoState } from '@/lib/types';
-import type { BackgroundToContentMessage } from '@/lib/messages';
 import {
   log,
   createContentScriptState,
   setupVideoListeners,
+  setupMessageListener,
   sendReady,
-  type ContentScriptState,
+  type PlayerControls,
 } from '@/lib/content-shared';
 
 // Inject the script into the page's main world using a file (to bypass CSP)
@@ -48,88 +46,11 @@ function netflixSeek(timeSeconds: number) {
   }
 }
 
-// Netflix-specific remote update handler (can't use standard one that sets currentTime directly)
-function handleNetflixRemoteUpdate(
-  video: HTMLVideoElement,
-  state: ContentScriptState,
-  remoteState: VideoState,
-  remoteTime: number
-) {
-  if (!video) return;
-
-  const currentState: VideoState = video.paused ? 'paused' : 'playing';
-  const currentTime = video.currentTime;
-
-  // Handle play/pause state change
-  if (currentState !== remoteState) {
-    if (remoteState === 'paused') {
-      state.ignoreNext.pause = true;
-      netflixPause();
-    } else {
-      state.ignoreNext.play = true;
-      netflixPlay();
-    }
-  }
-
-  // Handle time sync if drift is too large
-  if (Math.abs(remoteTime - currentTime) > config.DRIFT_TOLERANCE) {
-    state.ignoreNext.timeupdate = true;
-    state.ignoreNext.seeked = true;
-    state.lastProgress = remoteTime;
-    netflixSeek(remoteTime);
-  }
-}
-
-// Netflix-specific message listener (uses our custom remote update handler)
-function setupNetflixMessageListener(
-  state: ContentScriptState,
-  getPlayer: () => HTMLVideoElement | null
-) {
-  const handleMessage = (
-    message: BackgroundToContentMessage | { action: 'getCurrentTime' },
-    _sender: unknown,
-    sendResponse: (response: unknown) => void,
-  ): boolean | void => {
-    if (message.action === 'getCurrentTime') {
-      const player = getPlayer();
-      if (player) {
-        sendResponse({currentTime: player.currentTime});
-      }
-      return;
-    }
-
-    switch (message.action) {
-      case 'connect':
-        state.isConnected = true;
-        state.roomId = message.roomId;
-        log('Connected to room:', message.roomId);
-        break;
-
-      case 'disconnect':
-        state.isConnected = false;
-        state.roomId = null;
-        log('Disconnected from room');
-        break;
-
-      case 'syncUpdate':
-        const currentPlayer = getPlayer();
-        if (currentPlayer && state.isConnected) {
-          handleNetflixRemoteUpdate(currentPlayer, state, message.state, message.currentTime);
-        }
-        break;
-
-      case 'navigate':
-        window.location.href = message.url;
-        break;
-    }
-  };
-
-  browser.runtime.onMessage.addListener(handleMessage);
-
-  return () => {
-    browser.runtime.onMessage.removeListener(handleMessage);
-  };
-}
+const netflixControls: PlayerControls = {
+  play: () => netflixPlay(),
+  pause: () => netflixPause(),
+  seek: (_video, time) => netflixSeek(time),
+};
 
 export default defineContentScript({
   matches: ['*://www.netflix.com/*'],
@@ -179,13 +100,12 @@ export default defineContentScript({
       log('Netflix player found');
 
       cleanupListeners = setupVideoListeners(player, state);
-      state.lastProgress = player.currentTime;
       sendReady();
     }
 
     initPlayer();
 
-    cleanupMessage = setupNetflixMessageListener(state, () => player);
+    cleanupMessage = setupMessageListener(state, () => player, netflixControls);
 
     // Netflix is an SPA, watch for navigation changes
     const observer = new MutationObserver(() => {
