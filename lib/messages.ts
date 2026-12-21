@@ -143,7 +143,8 @@ export type BackgroundToPopupMessage =
   | { action: 'statusUpdate'; status: 'disconnected' | 'connecting' | 'connected' | 'error'; roomId?: string; platform?: Platform; users?: UserInfo[]; error?: string }
   | { action: 'roomCreated'; roomId: string }
   | { action: 'userUpdate'; users: UserInfo[] }
-  | { action: 'tabSyncStatus'; isSynced: boolean; isMatchingPlatform: boolean };
+  | { action: 'tabSyncStatus'; isSynced: boolean; isMatchingPlatform: boolean }
+  | { action: 'changePlatformError'; error: string };
 
 export type BackgroundToContentMessage =
   | {

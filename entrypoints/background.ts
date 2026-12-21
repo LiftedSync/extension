@@ -66,6 +66,9 @@ let connectionStatus: ConnectionStatus = 'disconnected';
 // Pending message to send once WebSocket connects
 let pendingMessage: ClientMessage | null = null;
 
+// Pending platform switch initiated by this client (to avoid async tab lookups on platform_changed)
+let pendingPlatformSwitch: { tabId: number; platform: Platform } | null = null;
+
 function isHttpUrl(url: string): boolean {
     try {
         const parsed = new URL(url);
@@ -256,26 +259,27 @@ function handleServerMessage(message: ServerMessage) {
                     users: roomState.users,
                 });
 
-                // Reconcile synced tabs against the new platform:
-                // - Tabs already on the new platform (e.g. initiator's active tab) connect & sync immediately
-                // - Tabs still on the old platform disconnect while staying in syncedTabs so navigate_update redirects them
-                const targetPlatform = roomState.platform;
+                // Reconcile synced tabs synchronously against the new platform:
+                // - Initiator's active tab connects & syncs immediately without reloading
+                // - Other tabs disconnect while staying in syncedTabs so navigate_update redirects them
+                const pending = pendingPlatformSwitch;
+                pendingPlatformSwitch = null;
+                const initiatorTabId =
+                    pending && pending.platform === roomState.platform && syncedTabs.has(pending.tabId)
+                        ? pending.tabId
+                        : null;
+
                 for (const tabId of syncedTabs) {
-                    browser.tabs.get(tabId).then((tab) => {
-                        if (!roomState || roomState.platform !== targetPlatform || !syncedTabs.has(tabId)) return;
-                        if (tab.url && isValidUrlForPlatform(tab.url, roomState.platform)) {
-                            sendToContentScript(tabId, {
-                                action: 'connect',
-                                roomId: roomState.roomId,
-                                platform: roomState.platform,
-                            });
-                            sendToContentScript(tabId, buildSyncMessage(roomState));
-                        } else {
-                            sendToContentScript(tabId, { action: 'disconnect' });
-                        }
-                    }).catch(() => {
-                        syncedTabs.delete(tabId);
-                    });
+                    if (tabId === initiatorTabId) {
+                        sendToContentScript(tabId, {
+                            action: 'connect',
+                            roomId: roomState.roomId,
+                            platform: roomState.platform,
+                        });
+                        sendToContentScript(tabId, buildSyncMessage(roomState));
+                    } else {
+                        sendToContentScript(tabId, { action: 'disconnect' });
+                    }
                 }
             }
             break;
@@ -286,6 +290,7 @@ function handleServerMessage(message: ServerMessage) {
                 // Validate URL scheme and platform before navigating synced tabs
                 if (isHttpUrl(message.url) && isValidUrlForPlatform(message.url, roomState.platform)) {
                     for (const tabId of syncedTabs) {
+                        sendToContentScript(tabId, { action: 'disconnect' });
                         browser.tabs.update(tabId, { url: message.url }).catch((err) => {
                             log('Failed to navigate tab:', tabId, err);
                         });
@@ -298,7 +303,10 @@ function handleServerMessage(message: ServerMessage) {
 
         case 'error':
             log('Server error:', message.code, message.message);
-            connectionStatus = 'error';
+            pendingPlatformSwitch = null;
+            if (!roomState) {
+                connectionStatus = 'error';
+            }
             sendToPopup({
                 action: 'statusUpdate',
                 status: 'error',
@@ -353,6 +361,7 @@ function connect() {
             connectionStatus = 'disconnected';
             broadcastToContentScripts({action: 'disconnect'});
             roomState = null;
+            pendingPlatformSwitch = null;
             syncedTabs.clear();
             sendToPopup({action: 'statusUpdate', status: 'disconnected'});
         }
@@ -378,6 +387,7 @@ function disconnect() {
     roomState = null;
     connectionStatus = 'disconnected';
     pendingMessage = null;
+    pendingPlatformSwitch = null;
     syncedTabs.clear();
 
     sendToPopup({action: 'statusUpdate', status: 'disconnected'});
@@ -475,6 +485,10 @@ async function handlePopupMessage(message: PopupToBackgroundMessage) {
         case 'changePlatform': {
             if (!roomState || ws?.readyState !== WebSocket.OPEN) {
                 log('Cannot change platform: not connected to a room');
+                sendToPopup({
+                    action: 'changePlatformError',
+                    error: 'Not connected to the room',
+                });
                 break;
             }
 
@@ -484,6 +498,31 @@ async function handlePopupMessage(message: PopupToBackgroundMessage) {
                 const newPlatform = tabUrl ? detectPlatformFromUrl(tabUrl) : null;
                 if (!tabUrl || !newPlatform) {
                     log('Cannot change platform: unsupported tab URL:', tabUrl);
+                    sendToPopup({
+                        action: 'changePlatformError',
+                        error: 'Current tab is not on a supported platform',
+                    });
+                    break;
+                }
+
+                // Query the content script for the current video time before mutating syncedTabs
+                let currentTime = 0;
+                try {
+                    const response = await browser.tabs.sendMessage(message.tabId, { action: 'getCurrentTime' });
+                    if (typeof response?.currentTime === 'number' && Number.isFinite(response.currentTime)) {
+                        currentTime = response.currentTime;
+                    }
+                } catch {
+                    // Content script may not be available, default to 0
+                }
+
+                // Re-check connection after async calls before mutating tab state
+                if (!roomState || ws?.readyState !== WebSocket.OPEN) {
+                    log('Cannot change platform: connection closed during preparation');
+                    sendToPopup({
+                        action: 'changePlatformError',
+                        error: 'Connection lost. Please try again.',
+                    });
                     break;
                 }
 
@@ -500,17 +539,7 @@ async function handlePopupMessage(message: PopupToBackgroundMessage) {
                 syncedTabs.add(message.tabId);
                 log('Synced current tab on changePlatform:', message.tabId);
 
-                // Query the content script for the current video time
-                let currentTime = 0;
-                try {
-                    const response = await browser.tabs.sendMessage(message.tabId, { action: 'getCurrentTime' });
-                    if (typeof response?.currentTime === 'number' && Number.isFinite(response.currentTime)) {
-                        currentTime = response.currentTime;
-                    }
-                } catch {
-                    // Content script may not be available, default to 0
-                }
-
+                pendingPlatformSwitch = { tabId: message.tabId, platform: newPlatform };
                 sendMessage({
                     type: 'change_platform',
                     platform: newPlatform,
@@ -519,6 +548,11 @@ async function handlePopupMessage(message: PopupToBackgroundMessage) {
                 });
             } catch (err) {
                 log('Failed to change platform:', err);
+                pendingPlatformSwitch = null;
+                sendToPopup({
+                    action: 'changePlatformError',
+                    error: 'Failed to switch platform',
+                });
             }
             break;
         }

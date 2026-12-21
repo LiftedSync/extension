@@ -85,6 +85,11 @@ function App() {
         case 'userUpdate':
           setUsers(message.users);
           break;
+
+        case 'changePlatformError':
+          setError(message.error);
+          setIsSwitchingPlatform(false);
+          break;
       }
     };
 
