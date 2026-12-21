@@ -22,7 +22,7 @@ LiftedSync allows multiple users to watch videos together in perfect sync. Creat
 - **WXT** - Next-gen Web Extension Framework
 - **React 19** - UI library
 - **TypeScript** - Type-safe JavaScript
-- **TailwindCSS 3** - Utility-first CSS framework
+- **TailwindCSS 4** - Utility-first CSS framework
 - **shadcn/ui** - Accessible UI components
 - **Radix UI** - Headless component primitives
 - **Lucide React** - Icon library
@@ -45,7 +45,8 @@ extension/
 │           ├── HomePage.tsx       # Create/Join options
 │           ├── CreateRoomPage.tsx # Room creation form
 │           ├── JoinRoomPage.tsx   # Room join form
-│           └── RoomPage.tsx       # Connected room view
+│           ├── RoomPage.tsx       # Connected room view
+│           └── DifferentPlatformPage.tsx # Switch room platform view
 ├── components/
 │   └── ui/                        # shadcn/ui components
 ├── lib/
@@ -60,8 +61,6 @@ extension/
 │   └── netflix-inject.js          # Netflix main-world inject script
 ├── styles/
 │   └── globals.css                # Tailwind directives & theme
-├── tailwind.config.cjs
-├── postcss.config.cjs
 └── wxt.config.ts                  # Extension manifest & config
 ```
 

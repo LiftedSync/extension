@@ -4,7 +4,8 @@ import { Input } from '@/components/ui/input';
 import { Field, FieldLabel, FieldDescription, useFieldId } from '@/components/ui/field';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { ArrowLeft } from 'lucide-react';
-import {SiYoutube, SiCrunchyroll, SiNetflix, SiPrime} from 'react-icons/si';
+import {SiYoutube, SiCrunchyroll, SiNetflix} from 'react-icons/si';
+import {FaAmazon} from 'react-icons/fa6';
 import type { Platform } from '@/lib/types';
 
 interface CreateRoomPageProps {
@@ -96,7 +97,7 @@ export function CreateRoomPage({ onBack, onCreateRoom, isLoading, initialPlatfor
               variant="outline"
               className="flex flex-col items-center justify-center gap-2 h-20 data-[state=on]:border-foreground data-[state=on]:bg-accent"
             >
-              <SiPrime className="w-6 h-6" />
+              <FaAmazon className="w-6 h-6" />
               <span className="text-sm font-medium">Prime Video</span>
             </ToggleGroupItem>
           </ToggleGroup>
