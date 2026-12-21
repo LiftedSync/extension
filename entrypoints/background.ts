@@ -49,7 +49,9 @@ const actionApi = browser.action ?? (browser as any).browserAction;
 
 let ws: WebSocket | null = null;
 let roomState: RoomState | null = null;
+let currentUserName: string | null = null;
 let heartbeatInterval: ReturnType<typeof setInterval> | null = null;
+let reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
 let reconnectAttempts = 0;
 const MAX_RECONNECT_ATTEMPTS = 5;
 
@@ -69,12 +71,10 @@ let pendingMessage: ClientMessage | null = null;
 // Pending platform switch initiated by this client (to avoid async tab lookups on platform_changed)
 let pendingPlatformSwitch: { tabId: number; platform: Platform } | null = null;
 
-function isHttpUrl(url: string): boolean {
-    try {
-        const parsed = new URL(url);
-        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-    } catch {
-        return false;
+function clearReconnectTimeout() {
+    if (reconnectTimeout) {
+        clearTimeout(reconnectTimeout);
+        reconnectTimeout = null;
     }
 }
 
@@ -288,7 +288,7 @@ function handleServerMessage(message: ServerMessage) {
             if (roomState) {
                 log('Navigate update:', message.url);
                 // Validate URL scheme and platform before navigating synced tabs
-                if (isHttpUrl(message.url) && isValidUrlForPlatform(message.url, roomState.platform)) {
+                if (isValidUrlForPlatform(message.url, roomState.platform)) {
                     for (const tabId of syncedTabs) {
                         sendToContentScript(tabId, { action: 'disconnect' });
                         browser.tabs.update(tabId, { url: message.url }).catch((err) => {
@@ -304,6 +304,19 @@ function handleServerMessage(message: ServerMessage) {
         case 'error':
             log('Server error:', message.code, message.message);
             pendingPlatformSwitch = null;
+            if (message.code === 'ROOM_NOT_FOUND' && roomState) {
+                // Room no longer exists after auto-reconnect
+                stopHeartbeat();
+                clearReconnectTimeout();
+                broadcastToContentScripts({ action: 'disconnect' });
+                roomState = null;
+                currentUserName = null;
+                pendingMessage = null;
+                syncedTabs.clear();
+                connectionStatus = 'disconnected';
+                sendToPopup({ action: 'statusUpdate', status: 'disconnected' });
+                break;
+            }
             if (!roomState) {
                 connectionStatus = 'error';
             }
@@ -352,15 +365,26 @@ function connect() {
         stopHeartbeat();
         ws = null;
 
-        if (roomState && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
-            // Attempt to reconnect
+        if (roomState && currentUserName && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+            // Attempt to reconnect and rejoin the room
             reconnectAttempts++;
             log(`Reconnecting... attempt ${reconnectAttempts}`);
-            setTimeout(connect, 1000 * reconnectAttempts);
+            pendingMessage = {
+                type: 'join_room',
+                roomId: roomState.roomId,
+                userName: currentUserName,
+            };
+            clearReconnectTimeout();
+            reconnectTimeout = setTimeout(() => {
+                reconnectTimeout = null;
+                connect();
+            }, 1000 * reconnectAttempts);
         } else {
             connectionStatus = 'disconnected';
             broadcastToContentScripts({action: 'disconnect'});
             roomState = null;
+            currentUserName = null;
+            pendingMessage = null;
             pendingPlatformSwitch = null;
             syncedTabs.clear();
             sendToPopup({action: 'statusUpdate', status: 'disconnected'});
@@ -374,6 +398,7 @@ function connect() {
 
 function disconnect() {
     stopHeartbeat();
+    clearReconnectTimeout();
     reconnectAttempts = MAX_RECONNECT_ATTEMPTS; // Prevent auto-reconnect
 
     if (ws) {
@@ -385,6 +410,7 @@ function disconnect() {
     broadcastToContentScripts({action: 'disconnect'});
 
     roomState = null;
+    currentUserName = null;
     connectionStatus = 'disconnected';
     pendingMessage = null;
     pendingPlatformSwitch = null;
@@ -399,6 +425,7 @@ async function handlePopupMessage(message: PopupToBackgroundMessage) {
     switch (message.action) {
         case 'createRoom':
             getOrGenerateUserName(message.userName).then(async (userName) => {
+                currentUserName = userName;
                 // Add the active tab to syncedTabs
                 const tabs = await browser.tabs.query({ active: true, currentWindow: true });
                 const activeTabId = tabs[0]?.id;
@@ -437,6 +464,7 @@ async function handlePopupMessage(message: PopupToBackgroundMessage) {
 
         case 'joinRoom':
             getOrGenerateUserName(message.userName).then(async (userName) => {
+                currentUserName = userName;
                 // Add the active tab to syncedTabs
                 const tabs = await browser.tabs.query({ active: true, currentWindow: true });
                 const activeTabId = tabs[0]?.id;
@@ -645,6 +673,7 @@ function handleContentScriptMessage(
                 }
 
                 getOrGenerateUserName().then((userName) => {
+                    currentUserName = userName;
                     log('Auto-joining room:', message.roomId, 'as', userName);
                     const clientMsg: ClientMessage = {
                         type: 'join_room',
