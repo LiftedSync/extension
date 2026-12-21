@@ -34,13 +34,21 @@ export interface NavigateMessage {
   url: string;
 }
 
+export interface ChangePlatformMessage {
+  type: 'change_platform';
+  platform: Platform;
+  url: string;
+  currentTime: number;
+}
+
 export type ClientMessage =
   | JoinRoomMessage
   | CreateRoomMessage
   | VideoUpdateMessage
   | HeartbeatMessage
   | LeaveRoomMessage
-  | NavigateMessage;
+  | NavigateMessage
+  | ChangePlatformMessage;
 
 // ============== Server -> Client Messages ==============
 
@@ -97,6 +105,17 @@ export interface NavigateUpdateMessage {
   fromUserId: string;
 }
 
+export interface PlatformChangedMessage {
+  type: 'platform_changed';
+  platform: Platform;
+  state: VideoState;
+  currentTime: number;
+  fromUserId: string;
+  updatedAt?: number;
+  serverTime?: number;
+  version?: number;
+}
+
 export type ServerMessage =
   | RoomJoinedMessage
   | RoomCreatedMessage
@@ -104,7 +123,8 @@ export type ServerMessage =
   | UserJoinedMessage
   | UserLeftMessage
   | ErrorMessage
-  | NavigateUpdateMessage;
+  | NavigateUpdateMessage
+  | PlatformChangedMessage;
 
 // ============== Internal Extension Messages ==============
 // Messages between popup, background, and content scripts
@@ -115,6 +135,7 @@ export type PopupToBackgroundMessage =
   | { action: 'leaveRoom' }
   | { action: 'getStatus' }
   | { action: 'navigate'; url: string }
+  | { action: 'changePlatform'; tabId: number }
   | { action: 'toggleTabSync'; tabId: number; enabled: boolean }
   | { action: 'getTabSyncStatus'; tabId: number };
 

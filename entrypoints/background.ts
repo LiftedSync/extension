@@ -1,6 +1,6 @@
 import {config} from '@/lib/config';
 import type {Platform, UserInfo, VideoState} from '@/lib/types';
-import {isSupportedUrl, isValidUrlForPlatform} from '@/lib/platforms';
+import {detectPlatformFromUrl, isSupportedUrl, isValidUrlForPlatform} from '@/lib/platforms';
 import type {
     BackgroundToContentMessage,
     BackgroundToPopupMessage,
@@ -65,6 +65,15 @@ let connectionStatus: ConnectionStatus = 'disconnected';
 
 // Pending message to send once WebSocket connects
 let pendingMessage: ClientMessage | null = null;
+
+function isHttpUrl(url: string): boolean {
+    try {
+        const parsed = new URL(url);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    } catch {
+        return false;
+    }
+}
 
 function log(...args: unknown[]) {
     console.log('[LiftedSync Background]', ...args);
@@ -228,15 +237,59 @@ function handleServerMessage(message: ServerMessage) {
             }
             break;
 
+        case 'platform_changed':
+            if (roomState) {
+                log('Platform changed:', message.platform, 'time:', message.currentTime);
+                roomState.platform = message.platform;
+                roomState.state = message.state;
+                roomState.currentTime = message.currentTime;
+                roomState.anchorMs = computeAnchorMs(message.updatedAt, message.serverTime);
+                if (typeof message.version === 'number') {
+                    roomState.version = message.version;
+                }
+
+                sendToPopup({
+                    action: 'statusUpdate',
+                    status: connectionStatus,
+                    roomId: roomState.roomId,
+                    platform: roomState.platform,
+                    users: roomState.users,
+                });
+
+                // Reconcile synced tabs against the new platform:
+                // - Tabs already on the new platform (e.g. initiator's active tab) connect & sync immediately
+                // - Tabs still on the old platform disconnect while staying in syncedTabs so navigate_update redirects them
+                const targetPlatform = roomState.platform;
+                for (const tabId of syncedTabs) {
+                    browser.tabs.get(tabId).then((tab) => {
+                        if (!roomState || roomState.platform !== targetPlatform || !syncedTabs.has(tabId)) return;
+                        if (tab.url && isValidUrlForPlatform(tab.url, roomState.platform)) {
+                            sendToContentScript(tabId, {
+                                action: 'connect',
+                                roomId: roomState.roomId,
+                                platform: roomState.platform,
+                            });
+                            sendToContentScript(tabId, buildSyncMessage(roomState));
+                        } else {
+                            sendToContentScript(tabId, { action: 'disconnect' });
+                        }
+                    }).catch(() => {
+                        syncedTabs.delete(tabId);
+                    });
+                }
+            }
+            break;
+
         case 'navigate_update':
             if (roomState) {
                 log('Navigate update:', message.url);
-                // Validate URL before forwarding to prevent open redirect
-                if (isValidUrlForPlatform(message.url, roomState.platform)) {
-                    broadcastToContentScripts({
-                        action: 'navigate',
-                        url: message.url,
-                    });
+                // Validate URL scheme and platform before navigating synced tabs
+                if (isHttpUrl(message.url) && isValidUrlForPlatform(message.url, roomState.platform)) {
+                    for (const tabId of syncedTabs) {
+                        browser.tabs.update(tabId, { url: message.url }).catch((err) => {
+                            log('Failed to navigate tab:', tabId, err);
+                        });
+                    }
                 } else {
                     log('Rejected navigate URL - not valid for platform:', message.url);
                 }
@@ -418,6 +471,57 @@ async function handlePopupMessage(message: PopupToBackgroundMessage) {
                 });
             }
             break;
+
+        case 'changePlatform': {
+            if (!roomState || ws?.readyState !== WebSocket.OPEN) {
+                log('Cannot change platform: not connected to a room');
+                break;
+            }
+
+            try {
+                const tab = await browser.tabs.get(message.tabId);
+                const tabUrl = tab.url;
+                const newPlatform = tabUrl ? detectPlatformFromUrl(tabUrl) : null;
+                if (!tabUrl || !newPlatform) {
+                    log('Cannot change platform: unsupported tab URL:', tabUrl);
+                    break;
+                }
+
+                // Desync all other tabs
+                for (const tabId of Array.from(syncedTabs)) {
+                    if (tabId !== message.tabId) {
+                        syncedTabs.delete(tabId);
+                        sendToContentScript(tabId, { action: 'disconnect' });
+                        log('Desynced tab on changePlatform:', tabId);
+                    }
+                }
+
+                // Sync current tab
+                syncedTabs.add(message.tabId);
+                log('Synced current tab on changePlatform:', message.tabId);
+
+                // Query the content script for the current video time
+                let currentTime = 0;
+                try {
+                    const response = await browser.tabs.sendMessage(message.tabId, { action: 'getCurrentTime' });
+                    if (typeof response?.currentTime === 'number' && Number.isFinite(response.currentTime)) {
+                        currentTime = response.currentTime;
+                    }
+                } catch {
+                    // Content script may not be available, default to 0
+                }
+
+                sendMessage({
+                    type: 'change_platform',
+                    platform: newPlatform,
+                    url: tabUrl,
+                    currentTime,
+                });
+            } catch (err) {
+                log('Failed to change platform:', err);
+            }
+            break;
+        }
 
         case 'toggleTabSync':
             if (message.enabled) {

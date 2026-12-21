@@ -3,6 +3,7 @@ import { HomePage } from './pages/HomePage';
 import { CreateRoomPage } from './pages/CreateRoomPage';
 import { JoinRoomPage } from './pages/JoinRoomPage';
 import { RoomPage } from './pages/RoomPage';
+import { DifferentPlatformPage } from './pages/DifferentPlatformPage';
 import type { Platform, UserInfo, ConnectionStatus } from '@/lib/types';
 import type { PopupToBackgroundMessage, BackgroundToPopupMessage } from '@/lib/messages';
 import { detectPlatformFromUrl } from '@/lib/platforms';
@@ -17,9 +18,11 @@ function App() {
   const [platform, setPlatform] = useState<Platform>('youtube');
   const [detectedPlatform, setDetectedPlatform] = useState<Platform | null>(null);
   const [activeTabId, setActiveTabId] = useState<number | null>(null);
+  const [isTabLoaded, setIsTabLoaded] = useState(false);
   const [users, setUsers] = useState<UserInfo[]>([]);
   const [error, setError] = useState<string>('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isSwitchingPlatform, setIsSwitchingPlatform] = useState(false);
 
   // Detect platform from current tab URL and capture tab ID
   useEffect(() => {
@@ -31,6 +34,8 @@ function App() {
         const detected = detectPlatformFromUrl(url);
         if (detected) setDetectedPlatform(detected);
       }
+    }).finally(() => {
+      setIsTabLoaded(true);
     });
   }, []);
 
@@ -48,15 +53,18 @@ function App() {
             if (message.users) setUsers(message.users);
             setPage('room');
             setIsLoading(false);
+            setIsSwitchingPlatform(false);
             setError('');
           } else if (message.status === 'error') {
             setError(message.error || 'An error occurred');
             setIsLoading(false);
+            setIsSwitchingPlatform(false);
           } else if (message.status === 'disconnected') {
             setPage('home');
             setRoomId('');
             setUsers([]);
             setIsLoading(false);
+            setIsSwitchingPlatform(false);
           }
           break;
 
@@ -131,7 +139,23 @@ function App() {
     setRoomId('');
     setUsers([]);
     setStatus('disconnected');
+    setIsSwitchingPlatform(false);
   }, []);
+
+  const handleChangePlatform = useCallback(() => {
+    if (activeTabId === null) return;
+    setIsSwitchingPlatform(true);
+    setError('');
+    const message: PopupToBackgroundMessage = {
+      action: 'changePlatform',
+      tabId: activeTabId,
+    };
+    browser.runtime.sendMessage(message).catch((err) => {
+      console.error('Failed to send changePlatform message:', err);
+      setError('Failed to switch platform');
+      setIsSwitchingPlatform(false);
+    });
+  }, [activeTabId]);
 
   // Render current page
   switch (page) {
@@ -159,6 +183,24 @@ function App() {
       );
 
     case 'room':
+      if (!isTabLoaded) {
+        return null;
+      }
+      if (detectedPlatform && detectedPlatform !== platform) {
+        return (
+          <DifferentPlatformPage
+            roomId={roomId}
+            roomPlatform={platform}
+            currentPlatform={detectedPlatform}
+            users={users}
+            onLeaveRoom={handleLeaveRoom}
+            onChangePlatform={handleChangePlatform}
+            activeTabId={activeTabId}
+            isSwitching={isSwitchingPlatform}
+            error={error}
+          />
+        );
+      }
       return (
         <RoomPage
           roomId={roomId}
