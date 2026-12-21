@@ -112,12 +112,13 @@ export function RoomPage({ roomId, platform, users, onLeaveRoom, activeTabId }: 
   const platformLabel = getPlatformLabel(platform);
 
   return (
-    <div className="flex flex-col min-h-[350px] p-6">
+    <div className="flex flex-col flex-1 p-6">
       {/* Header with title and leave button */}
       <div className="flex items-start justify-between mb-4">
         <div className="space-y-1">
-          <h1 className="text-xl font-bold text-foreground">Connected</h1>
-          <p className="text-sm text-muted-foreground">
+          <h1 className="text-xl font-bold text-foreground">Room</h1>
+          <p className="text-sm text-muted-foreground flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-green-500 shrink-0" />
             Watching on {platformLabel}
           </p>
         </div>
@@ -215,7 +216,7 @@ export function RoomPage({ roomId, platform, users, onLeaveRoom, activeTabId }: 
         <CardHeader className="pb-2">
           <CardTitle className="text-sm font-medium flex items-center">
             <Users className="h-4 w-4 mr-2" />
-            Users ({users.length})
+            Users
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -228,7 +229,7 @@ export function RoomPage({ roomId, platform, users, onLeaveRoom, activeTabId }: 
                 <Avatar className="h-7 w-7 text-xs">
                   <AvatarFallback>{user.name.charAt(0).toUpperCase()}</AvatarFallback>
                 </Avatar>
-                <span className="text-xs text-muted-foreground truncate max-w-[60px]">
+                <span className="text-xs text-muted-foreground truncate max-w-15">
                   {user.name}
                 </span>
               </div>

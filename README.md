@@ -31,37 +31,43 @@ LiftedSync allows multiple users to watch videos together in perfect sync. Creat
 
 ```
 extension/
+├── assets/
+│   └── lifted.png                        # Extension logo
 ├── entrypoints/
-│   ├── background.ts              # WebSocket & state management
-│   ├── youtube.content.ts         # YouTube video controller
-│   ├── crunchyroll.content.ts     # Crunchyroll video controller
-│   ├── netflix.content.ts         # Netflix video controller
-│   ├── primevideo.content.ts      # Prime Video video controller
+│   ├── background.ts                     # WebSocket & state management
+│   ├── youtube.content.ts                # YouTube video controller
+│   ├── crunchyroll.content.ts            # Crunchyroll video controller
+│   ├── netflix.content.ts                # Netflix video controller
+│   ├── primevideo.content.ts             # Prime Video video controller
 │   └── popup/
-│       ├── App.tsx                # Main popup application
-│       ├── index.html             # Popup HTML entry
-│       ├── main.tsx               # React entry point
+│       ├── App.tsx                       # Main popup application
+│       ├── index.html                    # Popup HTML entry
+│       ├── main.tsx                      # React entry point
 │       └── pages/
-│           ├── HomePage.tsx       # Create/Join options
-│           ├── CreateRoomPage.tsx # Room creation form
-│           ├── JoinRoomPage.tsx   # Room join form
-│           ├── RoomPage.tsx       # Connected room view
-│           └── DifferentPlatformPage.tsx # Switch room platform view
+│           ├── HomePage.tsx              # Create/Join options
+│           ├── CreateRoomPage.tsx        # Room creation form
+│           ├── JoinRoomPage.tsx          # Room join form
+│           ├── RoomPage.tsx              # Connected room view
+│           └── DifferentPlatformPage.tsx # Switch room platform & navigate view
 ├── components/
-│   └── ui/                        # shadcn/ui components
+│   └── ui/                               # shadcn/ui components
 ├── lib/
-│   ├── config.ts                  # Backend URLs & constants
-│   ├── types.ts                   # TypeScript interfaces
-│   ├── messages.ts                # Message type definitions
-│   ├── platforms.ts               # Platform URL detection & validation
-│   ├── content-shared.ts          # Shared content script utilities
-│   └── utils.ts                   # Tailwind class utilities
+│   ├── config.ts                         # Backend URLs & constants
+│   ├── types.ts                          # TypeScript interfaces
+│   ├── messages.ts                       # Message type definitions
+│   ├── platforms.ts                      # Platform URL detection & validation
+│   ├── content-shared.ts                 # Shared content script utilities
+│   └── utils.ts                          # Tailwind & share URL utilities
 ├── public/
-│   ├── icon/                      # Extension icons (16, 32, 48, 128)
-│   └── netflix-inject.js          # Netflix main-world inject script
+│   ├── icon/                             # Extension icons (16, 32, 48, 128)
+│   ├── crunchyroll-inject.js             # Crunchyroll main-world inject script
+│   ├── netflix-inject.js                 # Netflix main-world inject script
+│   └── primevideo-inject.js              # Prime Video main-world inject script
 ├── styles/
-│   └── globals.css                # Tailwind directives & theme
-└── wxt.config.ts                  # Extension manifest & config
+│   └── globals.css                       # Tailwind v4 theme & base styles
+├── components.json                       # shadcn/ui config
+├── tsconfig.json                         # TypeScript config
+└── wxt.config.ts                         # Extension manifest & WXT config
 ```
 
 ## Quick Start

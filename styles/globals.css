@@ -72,9 +72,12 @@
     cursor: pointer;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground flex flex-col;
     background: radial-gradient(circle at 50% 0%, #333333 0%, #1c1c1c 35%, #171717 80%);
     width: 320px;
     min-height: 400px;
+  }
+  #root {
+    @apply flex-1 flex flex-col;
   }
 }

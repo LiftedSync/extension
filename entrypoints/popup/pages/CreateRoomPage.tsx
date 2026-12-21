@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Field, FieldLabel, FieldDescription, useFieldId } from '@/components/ui/field';
+import { Field, FieldLabel, useFieldId } from '@/components/ui/field';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { ArrowLeft } from 'lucide-react';
 import {SiYoutube, SiCrunchyroll, SiNetflix} from 'react-icons/si';
@@ -30,7 +30,7 @@ export function CreateRoomPage({ onBack, onCreateRoom, isLoading, initialPlatfor
   };
 
   return (
-    <div className="flex flex-col min-h-[350px] p-6">
+    <div className="flex flex-col flex-1 p-6">
       <button
         onClick={onBack}
         className="flex items-center text-sm text-muted-foreground hover:text-foreground mb-4"
@@ -41,9 +41,6 @@ export function CreateRoomPage({ onBack, onCreateRoom, isLoading, initialPlatfor
 
       <div className="space-y-2 mb-6">
         <h1 className="text-xl font-bold text-foreground">Create Room</h1>
-        <p className="text-sm text-muted-foreground">
-          Start a new watch session
-        </p>
       </div>
 
       <form onSubmit={handleSubmit} className="flex flex-col flex-1 space-y-4">
@@ -60,7 +57,6 @@ export function CreateRoomPage({ onBack, onCreateRoom, isLoading, initialPlatfor
 
         <Field>
           <FieldLabel>Platform</FieldLabel>
-          <FieldDescription>Select a streaming platform</FieldDescription>
           <ToggleGroup
             type="single"
             value={platform}

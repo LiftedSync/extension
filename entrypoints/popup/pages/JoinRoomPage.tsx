@@ -32,7 +32,7 @@ export function JoinRoomPage({ onBack, onJoinRoom, isLoading, error }: JoinRoomP
   };
 
   return (
-    <div className="flex flex-col min-h-[350px] p-6">
+    <div className="flex flex-col flex-1 p-6">
       <button
         onClick={onBack}
         className="flex items-center text-sm text-muted-foreground hover:text-foreground mb-4"
@@ -43,9 +43,6 @@ export function JoinRoomPage({ onBack, onJoinRoom, isLoading, error }: JoinRoomP
 
       <div className="space-y-2 mb-6">
         <h1 className="text-xl font-bold text-foreground">Join Room</h1>
-        <p className="text-sm text-muted-foreground">
-          Enter a room code to join
-        </p>
       </div>
 
       <form onSubmit={handleSubmit} className="flex flex-col flex-1 space-y-4">

@@ -47,12 +47,13 @@ export function DifferentPlatformPage({
   const currentPlatformLabel = getPlatformLabel(currentPlatform);
 
   return (
-    <div className="flex flex-col min-h-[350px] p-6">
+    <div className="flex flex-col flex-1 p-6">
       {/* Header with title and leave button */}
       <div className="flex items-start justify-between mb-4">
         <div className="space-y-1">
-          <h1 className="text-xl font-bold text-foreground">Connected</h1>
-          <p className="text-sm text-muted-foreground">
+          <h1 className="text-xl font-bold text-foreground">Room</h1>
+          <p className="text-sm text-muted-foreground flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-green-500 shrink-0" />
             Watching on {roomPlatformLabel}
           </p>
         </div>
@@ -125,7 +126,7 @@ export function DifferentPlatformPage({
         <CardHeader className="pb-2">
           <CardTitle className="text-sm font-medium flex items-center">
             <Users className="h-4 w-4 mr-2" />
-            Users ({users.length})
+            Users
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -138,7 +139,7 @@ export function DifferentPlatformPage({
                 <Avatar className="h-7 w-7 text-xs">
                   <AvatarFallback>{user.name.charAt(0).toUpperCase()}</AvatarFallback>
                 </Avatar>
-                <span className="text-xs text-muted-foreground truncate max-w-[60px]">
+                <span className="text-xs text-muted-foreground truncate max-w-15">
                   {user.name}
                 </span>
               </div>
@@ -157,8 +158,7 @@ export function DifferentPlatformPage({
         </CardHeader>
         <CardContent className="space-y-3">
           <p className="text-xs text-muted-foreground">
-            This room is on {roomPlatformLabel}, while this tab is on {currentPlatformLabel}.
-            Switch the room to {currentPlatformLabel} and bring everyone to this video.
+            Switch room platform to {currentPlatformLabel} and move everyone here
           </p>
           <Button
             onClick={onChangePlatform}
@@ -168,7 +168,7 @@ export function DifferentPlatformPage({
             <ArrowRightLeft className="mr-2 h-4 w-4" />
             {isSwitching
               ? `Switching to ${currentPlatformLabel}...`
-              : `Switch to ${currentPlatformLabel} & Watch Here`}
+              : `Switch to ${currentPlatformLabel}`}
           </Button>
           {error && (
             <p className="text-xs text-destructive">{error}</p>

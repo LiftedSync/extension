@@ -9,16 +9,16 @@ interface HomePageProps {
 
 export function HomePage({onCreateRoom, onJoinRoom}: HomePageProps) {
     return (
-        <div className="relative flex flex-col min-h-[400px] p-6">
-            <div className="flex-1 flex flex-col items-center justify-center -mt-[50px] space-y-6">
+        <div className="relative flex flex-col flex-1 p-6">
+            <div className="flex-1 flex flex-col items-center justify-center -mt-12.5 space-y-6">
                 <div className="text-center space-y-2">
                     <Avatar className="h-16 w-16 mx-auto mb-2 rounded-none">
                         <AvatarImage src={liftedLogo} alt="LiftedSync" className="object-contain"/>
                         <AvatarFallback>LS</AvatarFallback>
                     </Avatar>
-                    <h1 className="text-2xl font-bold text-foreground">LiftedSync</h1>
+                    <h1 className="text-2xl font-bold text-foreground">Lifted</h1>
                     <p className="text-sm text-muted-foreground">
-                        Watch content together with your friends
+                        Watch content in sync
                     </p>
                 </div>
 
