@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from '@/components/ui/tooltip';
@@ -163,12 +164,17 @@ export function DifferentPlatformPage({
           <Button
             onClick={onChangePlatform}
             disabled={isSwitching || activeTabId === null}
+            aria-busy={isSwitching}
             className="w-full"
           >
-            <ArrowRightLeft className="mr-2 h-4 w-4" />
-            {isSwitching
-              ? `Switching to ${currentPlatformLabel}...`
-              : `Switch to ${currentPlatformLabel}`}
+            {isSwitching ? (
+              <Spinner aria-label={`Switching to ${currentPlatformLabel}`} />
+            ) : (
+              <>
+                <ArrowRightLeft className="mr-2 h-4 w-4" />
+                Switch to {currentPlatformLabel}
+              </>
+            )}
           </Button>
           {error && (
             <p className="text-xs text-destructive">{error}</p>

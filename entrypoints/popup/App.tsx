@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { HomePage } from './pages/HomePage';
 import { CreateRoomPage } from './pages/CreateRoomPage';
 import { JoinRoomPage } from './pages/JoinRoomPage';
@@ -10,6 +10,8 @@ import { detectPlatformFromUrl } from '@/lib/platforms';
 import { buildShareUrl } from '@/lib/utils';
 
 type Page = 'home' | 'create' | 'join' | 'room';
+
+const SWITCH_FEEDBACK_DELAY_MS = 800;
 
 function App() {
   const [page, setPage] = useState<Page>('home');
@@ -23,6 +25,16 @@ function App() {
   const [error, setError] = useState<string>('');
   const [isLoading, setIsLoading] = useState(false);
   const [isSwitchingPlatform, setIsSwitchingPlatform] = useState(false);
+  const switchStartTimeRef = useRef<number | null>(null);
+  const switchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearPendingSwitch = useCallback(() => {
+    if (switchTimerRef.current !== null) {
+      clearTimeout(switchTimerRef.current);
+      switchTimerRef.current = null;
+    }
+    switchStartTimeRef.current = null;
+  }, []);
 
   // Detect platform from current tab URL and capture tab ID
   useEffect(() => {
@@ -49,17 +61,44 @@ function App() {
           setStatus(message.status);
           if (message.status === 'connected' && message.roomId) {
             setRoomId(message.roomId);
-            if (message.platform) setPlatform(message.platform);
             if (message.users) setUsers(message.users);
             setPage('room');
             setIsLoading(false);
-            setIsSwitchingPlatform(false);
             setError('');
+
+            if (switchStartTimeRef.current !== null && message.platform) {
+              const nextPlatform = message.platform;
+              const elapsed = Date.now() - switchStartTimeRef.current;
+              const remaining = Math.max(0, SWITCH_FEEDBACK_DELAY_MS - elapsed);
+
+              if (switchTimerRef.current !== null) {
+                clearTimeout(switchTimerRef.current);
+              }
+
+              if (remaining > 0) {
+                switchTimerRef.current = setTimeout(() => {
+                  switchTimerRef.current = null;
+                  switchStartTimeRef.current = null;
+                  setPlatform(nextPlatform);
+                  setIsSwitchingPlatform(false);
+                }, remaining);
+              } else {
+                clearPendingSwitch();
+                setPlatform(nextPlatform);
+                setIsSwitchingPlatform(false);
+              }
+            } else {
+              clearPendingSwitch();
+              if (message.platform) setPlatform(message.platform);
+              setIsSwitchingPlatform(false);
+            }
           } else if (message.status === 'error') {
+            clearPendingSwitch();
             setError(message.error || 'An error occurred');
             setIsLoading(false);
             setIsSwitchingPlatform(false);
           } else if (message.status === 'disconnected') {
+            clearPendingSwitch();
             setPage('home');
             setRoomId('');
             setUsers([]);
@@ -87,6 +126,7 @@ function App() {
           break;
 
         case 'changePlatformError':
+          clearPendingSwitch();
           setError(message.error);
           setIsSwitchingPlatform(false);
           break;
@@ -102,9 +142,10 @@ function App() {
     sendMessage({ action: 'getStatus' });
 
     return () => {
+      clearPendingSwitch();
       browser.runtime.onMessage.removeListener(handleMessage);
     };
-  }, []);
+  }, [clearPendingSwitch]);
 
   const handleCreateRoom = useCallback((userName: string, selectedPlatform: Platform) => {
     setIsLoading(true);
@@ -138,6 +179,7 @@ function App() {
   }, []);
 
   const handleLeaveRoom = useCallback(() => {
+    clearPendingSwitch();
     const message: PopupToBackgroundMessage = { action: 'leaveRoom' };
     browser.runtime.sendMessage(message).catch(console.error);
     setPage('home');
@@ -145,10 +187,11 @@ function App() {
     setUsers([]);
     setStatus('disconnected');
     setIsSwitchingPlatform(false);
-  }, []);
+  }, [clearPendingSwitch]);
 
   const handleChangePlatform = useCallback(() => {
-    if (activeTabId === null) return;
+    if (activeTabId === null || switchStartTimeRef.current !== null) return;
+    switchStartTimeRef.current = Date.now();
     setIsSwitchingPlatform(true);
     setError('');
     const message: PopupToBackgroundMessage = {
@@ -157,10 +200,11 @@ function App() {
     };
     browser.runtime.sendMessage(message).catch((err) => {
       console.error('Failed to send changePlatform message:', err);
+      clearPendingSwitch();
       setError('Failed to switch platform');
       setIsSwitchingPlatform(false);
     });
-  }, [activeTabId]);
+  }, [activeTabId, clearPendingSwitch]);
 
   // Render current page
   switch (page) {
