@@ -32,6 +32,8 @@ export interface LeaveRoomMessage {
 export interface NavigateMessage {
   type: 'navigate';
   url: string;
+  currentTime?: number;
+  excludeSelf?: boolean;
 }
 
 export interface ChangePlatformMessage {
@@ -105,6 +107,15 @@ export interface NavigateUpdateMessage {
   fromUserId: string;
 }
 
+export interface NavigateAckMessage {
+  type: 'navigate_ack';
+  state: VideoState;
+  currentTime: number;
+  updatedAt?: number;
+  serverTime?: number;
+  version?: number;
+}
+
 export interface PlatformChangedMessage {
   type: 'platform_changed';
   platform: Platform;
@@ -124,6 +135,7 @@ export type ServerMessage =
   | UserLeftMessage
   | ErrorMessage
   | NavigateUpdateMessage
+  | NavigateAckMessage
   | PlatformChangedMessage;
 
 // ============== Internal Extension Messages ==============
@@ -135,6 +147,7 @@ export type PopupToBackgroundMessage =
   | { action: 'leaveRoom' }
   | { action: 'getStatus' }
   | { action: 'navigate'; url: string }
+  | { action: 'navigateHere'; tabId: number }
   | { action: 'changePlatform'; tabId: number }
   | { action: 'toggleTabSync'; tabId: number; enabled: boolean }
   | { action: 'getTabSyncStatus'; tabId: number };
@@ -144,6 +157,7 @@ export type BackgroundToPopupMessage =
   | { action: 'roomCreated'; roomId: string }
   | { action: 'userUpdate'; users: UserInfo[] }
   | { action: 'tabSyncStatus'; isSynced: boolean; isMatchingPlatform: boolean }
+  | { action: 'navigateHereResult'; success: boolean; error?: string }
   | { action: 'changePlatformError'; error: string };
 
 export type BackgroundToContentMessage =

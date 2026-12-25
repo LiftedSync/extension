@@ -1,17 +1,22 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Spinner } from '@/components/ui/spinner';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Field, FieldDescription } from '@/components/ui/field';
 import { ButtonGroup } from '@/components/ui/button-group';
 import { Switch } from '@/components/ui/switch';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from '@/components/ui/tooltip';
-import {Copy, Check, LogOut, Users, ExternalLink, LayoutDashboard, MonitorPlay} from 'lucide-react';
+import { Copy, Check, LogOut, Users, ExternalLink, LayoutDashboard, MonitorPlay, Navigation } from 'lucide-react';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import type { Platform, UserInfo } from '@/lib/types';
 import type { PopupToBackgroundMessage, BackgroundToPopupMessage } from '@/lib/messages';
 import { isValidUrlForPlatform, getPlatformLabel } from '@/lib/platforms';
 import { buildShareUrl } from '@/lib/utils';
+
+const MOVE_FEEDBACK_DELAY_MS = 800;
+const MOVE_SUCCESS_DISPLAY_MS = 1500;
 
 interface RoomPageProps {
   roomId: string;
@@ -25,10 +30,36 @@ export function RoomPage({ roomId, platform, users, onLeaveRoom, activeTabId }: 
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [shareUrl, setShareUrl] = useState<string | null>(null);
+  const [navigateMode, setNavigateMode] = useState<'tab' | 'url'>('tab');
   const [navigateUrl, setNavigateUrl] = useState('');
   const [urlError, setUrlError] = useState<string | null>(null);
+  const [isMovingHere, setIsMovingHere] = useState(false);
+  const [movedHere, setMovedHere] = useState(false);
+  const [moveHereError, setMoveHereError] = useState<string | null>(null);
   const [isSynced, setIsSynced] = useState(false);
   const [isMatchingPlatform, setIsMatchingPlatform] = useState(false);
+
+  const moveStartTimeRef = useRef<number | null>(null);
+  const moveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const moveResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearMoveTimers = useCallback(() => {
+    if (moveTimerRef.current !== null) {
+      clearTimeout(moveTimerRef.current);
+      moveTimerRef.current = null;
+    }
+    if (moveResetTimerRef.current !== null) {
+      clearTimeout(moveResetTimerRef.current);
+      moveResetTimerRef.current = null;
+    }
+    moveStartTimeRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearMoveTimers();
+    };
+  }, [clearMoveTimers]);
 
   useEffect(() => {
     browser.tabs.query({ active: true, currentWindow: true }).then((tabs) => {
@@ -39,26 +70,58 @@ export function RoomPage({ roomId, platform, users, onLeaveRoom, activeTabId }: 
     });
   }, [roomId]);
 
-  // Query tab sync status on mount
+  // Listen for background messages (tab sync status & navigateHere result)
   useEffect(() => {
-    if (activeTabId === null) return;
-
     const handleMessage = (message: BackgroundToPopupMessage) => {
       if (message.action === 'tabSyncStatus') {
         setIsSynced(message.isSynced);
         setIsMatchingPlatform(message.isMatchingPlatform);
+      } else if (message.action === 'navigateHereResult') {
+        if (message.success) {
+          const startedAt = moveStartTimeRef.current;
+          const elapsed = startedAt !== null ? Date.now() - startedAt : MOVE_FEEDBACK_DELAY_MS;
+          const remaining = Math.max(0, MOVE_FEEDBACK_DELAY_MS - elapsed);
+
+          clearMoveTimers();
+
+          const complete = () => {
+            setIsMovingHere(false);
+            setMovedHere(true);
+            setMoveHereError(null);
+            moveResetTimerRef.current = setTimeout(() => {
+              moveResetTimerRef.current = null;
+              setMovedHere(false);
+            }, MOVE_SUCCESS_DISPLAY_MS);
+          };
+
+          if (remaining > 0) {
+            moveTimerRef.current = setTimeout(() => {
+              moveTimerRef.current = null;
+              complete();
+            }, remaining);
+          } else {
+            complete();
+          }
+        } else {
+          clearMoveTimers();
+          setIsMovingHere(false);
+          setMovedHere(false);
+          setMoveHereError(message.error || 'Failed to move room here');
+        }
       }
     };
 
     browser.runtime.onMessage.addListener(handleMessage);
 
-    const msg: PopupToBackgroundMessage = { action: 'getTabSyncStatus', tabId: activeTabId };
-    browser.runtime.sendMessage(msg).catch(console.error);
+    if (activeTabId !== null) {
+      const msg: PopupToBackgroundMessage = { action: 'getTabSyncStatus', tabId: activeTabId };
+      browser.runtime.sendMessage(msg).catch(console.error);
+    }
 
     return () => {
       browser.runtime.onMessage.removeListener(handleMessage);
     };
-  }, [activeTabId]);
+  }, [activeTabId, clearMoveTimers]);
 
   const handleToggleSync = (checked: boolean) => {
     if (activeTabId === null) return;
@@ -88,6 +151,26 @@ export function RoomPage({ roomId, platform, users, onLeaveRoom, activeTabId }: 
     }
   };
 
+  const handleMoveRoomHere = () => {
+    if (isMovingHere || activeTabId === null || !isMatchingPlatform || moveStartTimeRef.current !== null) return;
+    clearMoveTimers();
+    moveStartTimeRef.current = Date.now();
+    setMovedHere(false);
+    setMoveHereError(null);
+    setIsMovingHere(true);
+
+    const message: PopupToBackgroundMessage = {
+      action: 'navigateHere',
+      tabId: activeTabId,
+    };
+    browser.runtime.sendMessage(message).catch((err) => {
+      console.error('Failed to send navigateHere message:', err);
+      clearMoveTimers();
+      setIsMovingHere(false);
+      setMoveHereError('Failed to move room here');
+    });
+  };
+
   const handleNavigate = () => {
     setUrlError(null);
 
@@ -105,7 +188,7 @@ export function RoomPage({ roomId, platform, users, onLeaveRoom, activeTabId }: 
       action: 'navigate',
       url: navigateUrl.trim(),
     };
-    browser.runtime.sendMessage(message);
+    browser.runtime.sendMessage(message).catch(console.error);
     setNavigateUrl('');
   };
 
@@ -238,40 +321,93 @@ export function RoomPage({ roomId, platform, users, onLeaveRoom, activeTabId }: 
         </CardContent>
       </Card>
 
-      {/* Navigate Together */}
+      {/* Navigate */}
       <Card>
-        <CardHeader className="pb-2">
+        <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
           <CardTitle className="text-sm font-medium flex items-center">
             <ExternalLink className="h-4 w-4 mr-2" />
-            Navigate Together
+            Navigate
           </CardTitle>
+          <ToggleGroup
+            type="single"
+            value={navigateMode}
+            onValueChange={(value) => {
+              if (value === 'tab' || value === 'url') {
+                setNavigateMode(value);
+                setUrlError(null);
+                setMoveHereError(null);
+              }
+            }}
+            className="rounded-md bg-muted p-0.5 gap-0.5"
+          >
+            <ToggleGroupItem
+              value="tab"
+              className="h-6 px-2 text-xs text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-sm"
+            >
+              This Tab
+            </ToggleGroupItem>
+            <ToggleGroupItem
+              value="url"
+              className="h-6 px-2 text-xs text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-sm"
+            >
+              URL
+            </ToggleGroupItem>
+          </ToggleGroup>
         </CardHeader>
         <CardContent>
-          <Field invalid={!!urlError}>
-            <ButtonGroup className="w-full">
-              <Input
-                placeholder={`Enter ${platformLabel} URL...`}
-                value={navigateUrl}
-                onChange={(e) => {
-                  setNavigateUrl(e.target.value);
-                  setUrlError(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleNavigate();
-                  }
-                }}
-                className="flex-1"
-              />
-              <Button onClick={handleNavigate}>
-                Go
+          {navigateMode === 'tab' ? (
+            <div className="space-y-2">
+              <Button
+                onClick={handleMoveRoomHere}
+                disabled={isMovingHere || activeTabId === null || !isMatchingPlatform}
+                aria-busy={isMovingHere}
+                className="w-full"
+              >
+                {isMovingHere ? (
+                  <Spinner aria-label="Moving room here" />
+                ) : movedHere ? (
+                  <>
+                    <Check className="mr-2 h-4 w-4 text-green-500" />
+                    Room Moved!
+                  </>
+                ) : (
+                  <>
+                    <Navigation className="mr-2 h-4 w-4" />
+                    Move room here
+                  </>
+                )}
               </Button>
-            </ButtonGroup>
-            {urlError && (
-              <FieldDescription>{urlError}</FieldDescription>
-            )}
-          </Field>
+              {moveHereError && (
+                <p className="text-xs text-destructive">{moveHereError}</p>
+              )}
+            </div>
+          ) : (
+            <Field invalid={!!urlError}>
+              <ButtonGroup className="w-full">
+                <Input
+                  placeholder={`Enter ${platformLabel} URL...`}
+                  value={navigateUrl}
+                  onChange={(e) => {
+                    setNavigateUrl(e.target.value);
+                    setUrlError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleNavigate();
+                    }
+                  }}
+                  className="flex-1"
+                />
+                <Button onClick={handleNavigate}>
+                  Go
+                </Button>
+              </ButtonGroup>
+              {urlError && (
+                <FieldDescription>{urlError}</FieldDescription>
+              )}
+            </Field>
+          )}
         </CardContent>
       </Card>
     </div>

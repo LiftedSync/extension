@@ -71,6 +71,9 @@ let pendingMessage: ClientMessage | null = null;
 // Pending platform switch initiated by this client (to avoid async tab lookups on platform_changed)
 let pendingPlatformSwitch: { tabId: number; platform: Platform } | null = null;
 
+// Pending same-platform "move room here" initiated by this client
+let pendingNavigateHere: { tabId: number } | null = null;
+
 function clearReconnectTimeout() {
     if (reconnectTimeout) {
         clearTimeout(reconnectTimeout);
@@ -264,6 +267,14 @@ function handleServerMessage(message: ServerMessage) {
                 // - Other tabs disconnect while staying in syncedTabs so navigate_update redirects them
                 const pending = pendingPlatformSwitch;
                 pendingPlatformSwitch = null;
+                if (pendingNavigateHere) {
+                    pendingNavigateHere = null;
+                    sendToPopup({
+                        action: 'navigateHereResult',
+                        success: false,
+                        error: 'Room platform changed',
+                    });
+                }
                 const initiatorTabId =
                     pending && pending.platform === roomState.platform && syncedTabs.has(pending.tabId)
                         ? pending.tabId
@@ -301,9 +312,61 @@ function handleServerMessage(message: ServerMessage) {
             }
             break;
 
-        case 'error':
+        case 'navigate_ack':
+            if (roomState) {
+                if (typeof message.version !== 'number' || message.version >= roomState.version) {
+                    roomState.state = message.state;
+                    roomState.currentTime = message.currentTime;
+                    roomState.anchorMs = computeAnchorMs(message.updatedAt, message.serverTime);
+                    if (typeof message.version === 'number') {
+                        roomState.version = message.version;
+                    }
+                }
+
+                if (pendingNavigateHere) {
+                    const { tabId } = pendingNavigateHere;
+                    pendingNavigateHere = null;
+
+                    // Desync all other tabs without seeking them to the new tab's time
+                    for (const otherTabId of Array.from(syncedTabs)) {
+                        if (otherTabId !== tabId) {
+                            syncedTabs.delete(otherTabId);
+                            sendToContentScript(otherTabId, { action: 'disconnect' });
+                            log('Desynced tab on navigateHere:', otherTabId);
+                        }
+                    }
+
+                    // Sync current tab without reloading or resetting an already-connected tab
+                    const wasSynced = syncedTabs.has(tabId);
+                    if (!wasSynced) {
+                        syncedTabs.add(tabId);
+                        sendToContentScript(tabId, {
+                            action: 'connect',
+                            roomId: roomState.roomId,
+                            platform: roomState.platform,
+                        });
+                    }
+                    sendToContentScript(tabId, buildSyncMessage(roomState));
+                    log('Synced current tab on navigateHere:', tabId);
+
+                    sendToPopup({
+                        action: 'tabSyncStatus',
+                        isSynced: true,
+                        isMatchingPlatform: true,
+                    });
+                    sendToPopup({
+                        action: 'navigateHereResult',
+                        success: true,
+                    });
+                }
+            }
+            break;
+
+        case 'error': {
             log('Server error:', message.code, message.message);
+            const hadPendingNavigateHere = pendingNavigateHere !== null;
             pendingPlatformSwitch = null;
+            pendingNavigateHere = null;
             if (message.code === 'ROOM_NOT_FOUND' && roomState) {
                 // Room no longer exists after auto-reconnect
                 stopHeartbeat();
@@ -317,6 +380,14 @@ function handleServerMessage(message: ServerMessage) {
                 sendToPopup({ action: 'statusUpdate', status: 'disconnected' });
                 break;
             }
+            if (hadPendingNavigateHere) {
+                sendToPopup({
+                    action: 'navigateHereResult',
+                    success: false,
+                    error: message.message,
+                });
+                break;
+            }
             if (!roomState) {
                 connectionStatus = 'error';
             }
@@ -326,6 +397,7 @@ function handleServerMessage(message: ServerMessage) {
                 error: message.message,
             });
             break;
+        }
     }
 }
 
@@ -365,6 +437,15 @@ function connect() {
         stopHeartbeat();
         ws = null;
 
+        if (pendingNavigateHere) {
+            pendingNavigateHere = null;
+            sendToPopup({
+                action: 'navigateHereResult',
+                success: false,
+                error: 'Connection lost. Please try again.',
+            });
+        }
+
         if (roomState && currentUserName && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
             // Attempt to reconnect and rejoin the room
             reconnectAttempts++;
@@ -386,6 +467,7 @@ function connect() {
             currentUserName = null;
             pendingMessage = null;
             pendingPlatformSwitch = null;
+            pendingNavigateHere = null;
             syncedTabs.clear();
             sendToPopup({action: 'statusUpdate', status: 'disconnected'});
         }
@@ -414,6 +496,7 @@ function disconnect() {
     connectionStatus = 'disconnected';
     pendingMessage = null;
     pendingPlatformSwitch = null;
+    pendingNavigateHere = null;
     syncedTabs.clear();
 
     sendToPopup({action: 'statusUpdate', status: 'disconnected'});
@@ -509,6 +592,79 @@ async function handlePopupMessage(message: PopupToBackgroundMessage) {
                 });
             }
             break;
+
+        case 'navigateHere': {
+            if (!roomState || ws?.readyState !== WebSocket.OPEN) {
+                log('Cannot navigate here: not connected to a room');
+                sendToPopup({
+                    action: 'navigateHereResult',
+                    success: false,
+                    error: 'Not connected to the room',
+                });
+                break;
+            }
+
+            try {
+                const tab = await browser.tabs.get(message.tabId);
+                const tabUrl = tab.url;
+                if (!tabUrl || !isValidUrlForPlatform(tabUrl, roomState.platform)) {
+                    log('Cannot navigate here: URL does not match room platform:', tabUrl);
+                    sendToPopup({
+                        action: 'navigateHereResult',
+                        success: false,
+                        error: 'Current tab does not match the room platform',
+                    });
+                    break;
+                }
+
+                // Query the content script for the current video time
+                let currentTime = 0;
+                try {
+                    const response = await browser.tabs.sendMessage(message.tabId, { action: 'getCurrentTime' });
+                    if (typeof response?.currentTime === 'number' && Number.isFinite(response.currentTime)) {
+                        currentTime = response.currentTime;
+                    }
+                } catch {
+                    // Content script may not be available, default to 0
+                }
+
+                // Re-check connection and platform after async calls
+                if (!roomState || ws?.readyState !== WebSocket.OPEN) {
+                    log('Cannot navigate here: connection closed during preparation');
+                    sendToPopup({
+                        action: 'navigateHereResult',
+                        success: false,
+                        error: 'Connection lost. Please try again.',
+                    });
+                    break;
+                }
+                if (!isValidUrlForPlatform(tabUrl, roomState.platform)) {
+                    sendToPopup({
+                        action: 'navigateHereResult',
+                        success: false,
+                        error: 'Room platform changed. Please try again.',
+                    });
+                    break;
+                }
+
+                pendingNavigateHere = { tabId: message.tabId };
+                sendMessage({
+                    type: 'navigate',
+                    url: tabUrl,
+                    currentTime,
+                    excludeSelf: true,
+                });
+            } catch (err) {
+                log('Failed to navigate here:', err);
+                pendingNavigateHere = null;
+                sendToPopup({
+                    action: 'navigateHereResult',
+                    success: false,
+                    error: 'Failed to move room to this tab',
+                });
+            }
+            break;
+        }
 
         case 'changePlatform': {
             if (!roomState || ws?.readyState !== WebSocket.OPEN) {
@@ -722,6 +878,14 @@ export default defineBackground(() => {
         if (syncedTabs.has(tabId)) {
             syncedTabs.delete(tabId);
             log('Tab closed, removed from synced tabs:', tabId);
+        }
+        if (pendingNavigateHere?.tabId === tabId) {
+            pendingNavigateHere = null;
+            sendToPopup({
+                action: 'navigateHereResult',
+                success: false,
+                error: 'Tab was closed',
+            });
         }
     });
 
