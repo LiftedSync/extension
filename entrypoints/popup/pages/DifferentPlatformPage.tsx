@@ -5,9 +5,10 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from '@/components/ui/tooltip';
 import { Copy, Check, LogOut, Users, LayoutDashboard, MonitorPlay, ArrowRightLeft } from 'lucide-react';
-import { Avatar, AvatarFallback } from '@/components/ui/avatar';
+import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import type { Platform, UserInfo } from '@/lib/types';
 import { getPlatformLabel } from '@/lib/platforms';
+import { getTeamAvatar } from '@/lib/team-avatars';
 
 interface DifferentPlatformPageProps {
   roomId: string;
@@ -132,19 +133,25 @@ export function DifferentPlatformPage({
         </CardHeader>
         <CardContent>
           <div className="flex gap-3 flex-wrap">
-            {users.map((user) => (
-              <div
-                key={user.id}
-                className="flex flex-col items-center gap-1 min-w-0"
-              >
-                <Avatar className="h-7 w-7 text-xs">
-                  <AvatarFallback>{user.name.charAt(0).toUpperCase()}</AvatarFallback>
-                </Avatar>
-                <span className="text-xs text-muted-foreground truncate max-w-15">
-                  {user.name}
-                </span>
-              </div>
-            ))}
+            {users.map((user) => {
+              const avatarSrc = getTeamAvatar(user.name);
+              return (
+                <div
+                  key={user.id}
+                  className="flex flex-col items-center gap-1 min-w-0"
+                >
+                  <Avatar className="h-7 w-7 text-xs">
+                    {avatarSrc && (
+                      <AvatarImage src={avatarSrc} alt={user.name} className="object-cover" />
+                    )}
+                    <AvatarFallback>{user.name.charAt(0).toUpperCase()}</AvatarFallback>
+                  </Avatar>
+                  <span className="text-xs text-muted-foreground truncate max-w-15">
+                    {user.name}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </CardContent>
       </Card>
