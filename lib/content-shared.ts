@@ -381,7 +381,7 @@ export function setupMessageListener(
     ): boolean | void => {
         if (message.action === 'getCurrentTime') {
             const currentPlayer = getPlayer();
-            if (currentPlayer) {
+            if (currentPlayer && document.contains(currentPlayer)) {
                 sendResponse({currentTime: currentPlayer.currentTime});
             }
             return;

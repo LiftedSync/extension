@@ -121,7 +121,15 @@ export default defineContentScript({
 
     // Periodic check for player (in case MutationObserver misses it)
     const checkInterval = setInterval(() => {
-      if (isWatchPage() && (!player || !document.contains(player))) {
+      if (!isWatchPage()) {
+        if (player) {
+          player = null;
+          cleanupListeners?.();
+          cleanupListeners = null;
+        }
+        return;
+      }
+      if (!player || !document.contains(player)) {
         player = null;
         cleanupListeners?.();
         cleanupListeners = null;

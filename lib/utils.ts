@@ -16,3 +16,16 @@ export function buildShareUrl(tabUrl: string, roomId: string): string | null {
     return null;
   }
 }
+
+export function stripRoomParam(rawUrl: string): string {
+  try {
+    const url = new URL(rawUrl);
+    if (!url.searchParams.has('liftedSyncRoom')) {
+      return rawUrl;
+    }
+    url.searchParams.delete('liftedSyncRoom');
+    return url.toString();
+  } catch {
+    return rawUrl;
+  }
+}

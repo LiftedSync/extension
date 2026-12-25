@@ -1,6 +1,7 @@
 import {config} from '@/lib/config';
 import type {Platform, UserInfo, VideoState} from '@/lib/types';
 import {detectPlatformFromUrl, isSupportedUrl, isValidUrlForPlatform} from '@/lib/platforms';
+import {stripRoomParam} from '@/lib/utils';
 import type {
     BackgroundToContentMessage,
     BackgroundToPopupMessage,
@@ -336,16 +337,14 @@ function handleServerMessage(message: ServerMessage) {
                         }
                     }
 
-                    // Sync current tab without reloading or resetting an already-connected tab
-                    const wasSynced = syncedTabs.has(tabId);
-                    if (!wasSynced) {
-                        syncedTabs.add(tabId);
-                        sendToContentScript(tabId, {
-                            action: 'connect',
-                            roomId: roomState.roomId,
-                            platform: roomState.platform,
-                        });
-                    }
+                    // Sync current tab without reloading it; always send connect so
+                    // state.isConnected is guaranteed true and stale seek cooldowns reset
+                    syncedTabs.add(tabId);
+                    sendToContentScript(tabId, {
+                        action: 'connect',
+                        roomId: roomState.roomId,
+                        platform: roomState.platform,
+                    });
                     sendToContentScript(tabId, buildSyncMessage(roomState));
                     log('Synced current tab on navigateHere:', tabId);
 
@@ -628,7 +627,8 @@ async function handlePopupMessage(message: PopupToBackgroundMessage) {
                     // Content script may not be available, default to 0
                 }
 
-                // Re-check connection and platform after async calls
+                // Re-check tab existence, connection, and URL after async calls
+                const refreshedTab = await browser.tabs.get(message.tabId);
                 if (!roomState || ws?.readyState !== WebSocket.OPEN) {
                     log('Cannot navigate here: connection closed during preparation');
                     sendToPopup({
@@ -638,19 +638,21 @@ async function handlePopupMessage(message: PopupToBackgroundMessage) {
                     });
                     break;
                 }
-                if (!isValidUrlForPlatform(tabUrl, roomState.platform)) {
+                const refreshedUrl = refreshedTab.url;
+                if (!refreshedUrl || !isValidUrlForPlatform(refreshedUrl, roomState.platform)) {
                     sendToPopup({
                         action: 'navigateHereResult',
                         success: false,
-                        error: 'Room platform changed. Please try again.',
+                        error: 'Current tab no longer matches the room platform',
                     });
                     break;
                 }
 
+                const cleanUrl = stripRoomParam(refreshedUrl);
                 pendingNavigateHere = { tabId: message.tabId };
                 sendMessage({
                     type: 'navigate',
-                    url: tabUrl,
+                    url: cleanUrl,
                     currentTime,
                     excludeSelf: true,
                 });
@@ -727,7 +729,7 @@ async function handlePopupMessage(message: PopupToBackgroundMessage) {
                 sendMessage({
                     type: 'change_platform',
                     platform: newPlatform,
-                    url: tabUrl,
+                    url: stripRoomParam(tabUrl),
                     currentTime,
                 });
             } catch (err) {
