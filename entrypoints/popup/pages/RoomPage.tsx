@@ -8,7 +8,7 @@ import { ButtonGroup } from '@/components/ui/button-group';
 import { Switch } from '@/components/ui/switch';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from '@/components/ui/tooltip';
-import { Copy, Check, LogOut, Users, ExternalLink, LayoutDashboard, MonitorPlay, Navigation } from 'lucide-react';
+import { Copy, Check, LogOut, Users, ExternalLink, LayoutDashboard, MonitorPlay, MapPinCheck } from 'lucide-react';
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import type { Platform, UserInfo } from '@/lib/types';
 import type { PopupToBackgroundMessage, BackgroundToPopupMessage } from '@/lib/messages';
@@ -379,7 +379,7 @@ export function RoomPage({ roomId, platform, users, onLeaveRoom, activeTabId }: 
                   </>
                 ) : (
                   <>
-                    <Navigation className="mr-2 h-4 w-4" />
+                    <MapPinCheck className="mr-2 h-4 w-4" />
                     Move room here
                   </>
                 )}
