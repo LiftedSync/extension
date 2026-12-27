@@ -1,6 +1,7 @@
 import {config} from '@/lib/config';
 import type {VideoState} from '@/lib/types';
 import type {BackgroundToContentMessage, ContentToBackgroundMessage} from '@/lib/messages';
+import {createPlayerToast, formatTimestamp, type PlayerToastManager} from '@/lib/player-toast';
 
 const RECONCILE_INTERVAL_MS = 1500;
 const PAUSED_DRIFT_TOLERANCE = 0.5;
@@ -38,6 +39,7 @@ export interface ContentScriptState {
     lastRemoteSeek: RemoteSeekRecord | null;
     autoplayBlocked: boolean;
     reconcileTimer: ReturnType<typeof setInterval> | null;
+    toast: PlayerToastManager;
 }
 
 export function createContentScriptState(): ContentScriptState {
@@ -48,6 +50,7 @@ export function createContentScriptState(): ContentScriptState {
         lastRemoteSeek: null,
         autoplayBlocked: false,
         reconcileTimer: null,
+        toast: createPlayerToast(),
     };
 }
 
@@ -149,7 +152,7 @@ export function handleRemoteUpdate(
     remoteState: VideoState,
     remoteTime: number,
     controls?: PlayerControls,
-    metadata?: {updatedAt?: number; serverTime?: number; version?: number},
+    metadata?: {updatedAt?: number; serverTime?: number; version?: number; fromUserName?: string},
 ) {
     if (!player) return;
 
@@ -198,16 +201,31 @@ export function handleRemoteUpdate(
         now - state.lastRemoteSeek.appliedAt < SEEK_COOLDOWN_MS &&
         Math.abs(state.lastRemoteSeek.target - targetTime) <= tolerance;
 
+    let didSeek = false;
     if (alreadySeekingSameTarget && state.lastRemoteSeek) {
         state.lastRemoteSeek.state = remoteState;
     } else if (Math.abs(targetTime - currentTime) > tolerance) {
         applySeek(player, state, targetTime, remoteState, controls);
+        didSeek = true;
         log('Synced time to:', targetTime);
     }
 
     // Play after seeking when transitioning paused -> playing
     if (currentState !== remoteState && remoteState === 'playing') {
         applyPlay(player, state, controls);
+    }
+
+    if (metadata?.fromUserName) {
+        const actor = metadata.fromUserName;
+        if (didSeek) {
+            state.toast.show(player, `${actor} jumped to ${formatTimestamp(targetTime)}`, 'seek');
+        } else if (currentState !== remoteState) {
+            state.toast.show(
+                player,
+                `${actor} ${remoteState === 'paused' ? 'paused' : 'resumed'}`,
+                remoteState === 'paused' ? 'pause' : 'play',
+            );
+        }
     }
 }
 
@@ -401,6 +419,7 @@ export function setupMessageListener(
             case 'disconnect':
                 stopReconcileLoop(state);
                 resetSyncState(state);
+                state.toast.hide();
                 state.isConnected = false;
                 state.roomId = null;
                 log('Disconnected from room');
@@ -413,6 +432,7 @@ export function setupMessageListener(
                         updatedAt: message.updatedAt,
                         serverTime: message.serverTime,
                         version: message.version,
+                        fromUserName: message.fromUserName,
                     });
                 }
                 break;
@@ -429,6 +449,7 @@ export function setupMessageListener(
 
     return () => {
         stopReconcileLoop(state);
+        state.toast.destroy();
         browser.runtime.onMessage.removeListener(handleMessage);
     };
 }

@@ -210,11 +210,14 @@ function handleServerMessage(message: ServerMessage) {
                     roomState.version = message.version;
                 }
 
+                const fromUser = roomState.users.find((u) => u.id === message.fromUserId);
+
                 // Forward to content scripts
                 broadcastToContentScripts({
                     action: 'syncUpdate',
                     state: message.state,
                     currentTime: message.currentTime,
+                    fromUserName: fromUser?.name,
                     updatedAt: message.updatedAt,
                     serverTime: message.serverTime,
                     version: message.version,

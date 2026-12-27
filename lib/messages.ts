@@ -165,6 +165,7 @@ export type BackgroundToContentMessage =
       action: 'syncUpdate';
       state: VideoState;
       currentTime: number;
+      fromUserName?: string;
       updatedAt?: number;
       serverTime?: number;
       version?: number;
