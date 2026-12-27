@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Field, FieldLabel, useFieldId } from '@/components/ui/field';
@@ -24,6 +24,19 @@ export function CreateRoomPage({ onBack, onCreateRoom, isLoading, initialPlatfor
   const [userName, setUserName] = useState('');
   const [platform, setPlatform] = useState<Platform>(initialPlatform ?? 'crunchyroll');
 
+  useEffect(() => {
+    let cancelled = false;
+    browser.storage.local.get('userName').then((result) => {
+      const storedName = result.userName;
+      if (!cancelled && typeof storedName === 'string' && storedName.trim()) {
+        setUserName((prev) => prev || storedName);
+      }
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     onCreateRoom(userName.trim(), platform);
@@ -45,13 +58,14 @@ export function CreateRoomPage({ onBack, onCreateRoom, isLoading, initialPlatfor
 
       <form onSubmit={handleSubmit} className="flex flex-col flex-1 space-y-4">
         <Field>
-          <FieldLabel>Your Name (Optional)</FieldLabel>
+          <div className="flex items-center justify-between">
+            <FieldLabel>Username</FieldLabel>
+            <span className="text-xs text-muted-foreground font-normal">Optional</span>
+          </div>
           <FieldInput
-            placeholder="Enter your name"
             value={userName}
             onChange={(e) => setUserName(e.target.value)}
             disabled={isLoading}
-            autoFocus
           />
         </Field>
 
@@ -61,7 +75,7 @@ export function CreateRoomPage({ onBack, onCreateRoom, isLoading, initialPlatfor
             type="single"
             value={platform}
             onValueChange={(value) => value && setPlatform(value as Platform)}
-            className="grid grid-cols-2 gap-3 mt-2"
+            className="grid grid-cols-2 gap-3"
             disabled={isLoading}
           >
             <ToggleGroupItem

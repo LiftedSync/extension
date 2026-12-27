@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Field, FieldLabel, FieldDescription, useFieldId } from '@/components/ui/field';
@@ -24,6 +24,19 @@ export function JoinRoomPage({ onBack, onJoinRoom, isLoading, error }: JoinRoomP
   const [userName, setUserName] = useState('');
   const [roomCode, setRoomCode] = useState('');
 
+  useEffect(() => {
+    let cancelled = false;
+    browser.storage.local.get('userName').then((result) => {
+      const storedName = result.userName;
+      if (!cancelled && typeof storedName === 'string' && storedName.trim()) {
+        setUserName((prev) => prev || storedName);
+      }
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (roomCode.length === 4) {
@@ -47,9 +60,11 @@ export function JoinRoomPage({ onBack, onJoinRoom, isLoading, error }: JoinRoomP
 
       <form onSubmit={handleSubmit} className="flex flex-col flex-1 space-y-4">
         <Field>
-          <FieldLabel>Your Name (Optional)</FieldLabel>
+          <div className="flex items-center justify-between">
+            <FieldLabel>Username</FieldLabel>
+            <span className="text-xs text-muted-foreground font-normal">Optional</span>
+          </div>
           <FieldInput
-            placeholder="Enter your name"
             value={userName}
             onChange={(e) => setUserName(e.target.value)}
             disabled={isLoading}
@@ -67,15 +82,17 @@ export function JoinRoomPage({ onBack, onJoinRoom, isLoading, error }: JoinRoomP
             autoFocus
           >
             <InputOTPGroup>
-              <InputOTPSlot index={0} />
-              <InputOTPSlot index={1} />
-              <InputOTPSlot index={2} />
-              <InputOTPSlot index={3} />
+              <InputOTPSlot index={0} className="h-14 w-14 text-lg font-mono font-bold" />
+              <InputOTPSlot index={1} className="h-14 w-14 text-lg font-mono font-bold" />
+              <InputOTPSlot index={2} className="h-14 w-14 text-lg font-mono font-bold" />
+              <InputOTPSlot index={3} className="h-14 w-14 text-lg font-mono font-bold" />
             </InputOTPGroup>
           </InputOTP>
-          <FieldDescription>
-            {error}
-          </FieldDescription>
+          {error && (
+            <FieldDescription>
+              {error}
+            </FieldDescription>
+          )}
         </Field>
 
         <div className="flex-1" />

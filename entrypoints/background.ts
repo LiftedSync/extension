@@ -87,20 +87,26 @@ function log(...args: unknown[]) {
 }
 
 async function getOrGenerateUserName(providedName?: string): Promise<string> {
-    // If a name was provided, save it and use it
-    if (providedName && providedName.trim()) {
-        await browser.storage.local.set({userName: providedName.trim()});
-        return providedName.trim();
+    // If a name was explicitly submitted from the popup
+    if (providedName !== undefined) {
+        const trimmed = providedName.trim();
+        if (trimmed) {
+            await browser.storage.local.set({userName: trimmed});
+            return trimmed;
+        }
+        // User cleared the pre-filled field: clear stored name and fall back to a random one
+        await browser.storage.local.remove('userName');
+        return `User${Math.floor(Math.random() * 1000)}`;
     }
 
-    // Otherwise, check storage for a stored username
+    // Otherwise (e.g. auto-join), check storage for a stored username
     const result = await browser.storage.local.get('userName');
     if (result.userName && typeof result.userName === 'string') {
         return result.userName;
     }
 
     // Generate a new username without storing it
-    return `User${Math.floor(Math.random() * 10000)}`;
+    return `User${Math.floor(Math.random() * 1000)}`;
 }
 
 function sendToPopup(message: BackgroundToPopupMessage) {

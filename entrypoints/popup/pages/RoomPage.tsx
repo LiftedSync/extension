@@ -392,7 +392,7 @@ export function RoomPage({ roomId, platform, users, onLeaveRoom, activeTabId }: 
             <Field invalid={!!urlError}>
               <ButtonGroup className="w-full">
                 <Input
-                  placeholder={`Enter ${platformLabel} URL...`}
+                  placeholder={`Enter ${platformLabel} URL`}
                   value={navigateUrl}
                   onChange={(e) => {
                     setNavigateUrl(e.target.value);

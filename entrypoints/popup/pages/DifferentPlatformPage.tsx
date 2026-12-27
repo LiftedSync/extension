@@ -166,7 +166,7 @@ export function DifferentPlatformPage({
         </CardHeader>
         <CardContent className="space-y-3">
           <p className="text-xs text-muted-foreground">
-            Switch room platform to {currentPlatformLabel} and move everyone here
+            Switch room platform to {currentPlatformLabel} and move all users here
           </p>
           <Button
             onClick={onChangePlatform}

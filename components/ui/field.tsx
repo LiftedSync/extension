@@ -34,7 +34,7 @@ const Field = React.forwardRef<HTMLDivElement, FieldProps>(
       <FieldContext.Provider value={{ id, invalid }}>
         <div
           ref={ref}
-          className={cn("space-y-2", className)}
+          className={cn("flex flex-col gap-2", className)}
           data-invalid={invalid ? "" : undefined}
           {...props}
         >
